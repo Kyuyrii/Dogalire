@@ -1,0 +1,56 @@
+<h1 align="center">
+<img src="io.github.kyuyrii.dogalire.svg" width="140" height="140">
+  <br>
+  Dogalire
+</h1>
+
+<p align="center">
+  Simple video player in Qt
+</p>
+
+<h1 align="center">
+<a href="https://snapcraft.io/dogalire">
+    <img width='180' alt="Get it from the Snap Store" src=https://snapcraft.io/en/dark/install.svg />
+  </a>
+</h1>
+
+<p align="center">
+  <img width="842" height="483" src="metainfo/dogalire_lubuntu.png" />
+</p>
+
+## What is Dogalire?
+A simple video player that uses libmpv.
+
+It's built with PySide6, uses only QtWidgets to integrate well with LXQt, and consequently with KDE.
+
+## About document portal
+The Document Portal is automatically used in Snapd and Flatpak when there is no direct path access.
+
+When a file is selected, the app only gains access to the file itself; subtitle and audio tracks will not load automatically because of this.
+
+It is recommended to use the `Open folder` function or grant direct access permissions to Dogalire.
+
+## About translations
+Dogalire translations are `.toml` files; they can be viewed and edited with common text editors.
+
+To test the translations, add them to `$XDG_DATA_HOME/Dogalire/translation`.
+
+## About dependencies and build
+Dogalire needs PySide6 and python-mpv.
+
+On Ubuntu 26.04, the necessary packages are:
+```
+make python3-pyside6.qtwidgets python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtnetwork python3-pyside6.qtdbus python3-pyside6.qtopenglwidgets python3-mpv
+```
+
+The default `PREFIX=` is `$HOME/.local`
+
+To install, use the `make` command.
+
+To uninstall, use `make uninstall`.
+
+## About yt-dlp
+
+yt-dlp is supported, but the options for it only appear if `yt-dlp` is found in `$PATH`.
+
+It is recommended to use the version of `yt-dlp` installed via pip, as the version available in the distribution repositories may be very outdated, preventing reproduction.
