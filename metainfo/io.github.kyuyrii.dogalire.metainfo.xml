@@ -32,6 +32,19 @@
     </p>
   </description>
   <releases>
+    <release version="0.2" date="2026-12-14">
+      <description>
+        <ul>
+          <li>Fixed videos played via yt-dlp.</li>
+          <li>Fixed exiting full-screen mode in Openbox.</li>
+          <li>Added tray icon support.</li>
+          <li>Added search functionality to the playlist.</li>
+          <li>Added buttons to move items in the playlist.</li>
+          <li>Playlist width will be remembered.</li>
+          <li>Shortcuts changed.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1" date="2026-12-14">
       <description>
         <ul>
@@ -47,7 +60,7 @@
   </branding>
   <screenshots>
     <screenshot type="default">
-      <image width="1568" height="900">https://raw.githubusercontent.com/Kyuyrii/Dogalire/ab96c4ecdbbe198a712f8b631f28c8fb23fc6c56/metainfo/dogalire_lubuntu.png</image>
+      <image width="1568" height="900">https://raw.githubusercontent.com/Kyuyrii/Dogalire/480cdcc8528eca24e01d0f7175ad14192b48ed0e/metainfo/dogalire_lubuntu.png</image>
       <caption>Dogalire on Lubuntu</caption>
     </screenshot>
   </screenshots>

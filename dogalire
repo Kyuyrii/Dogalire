@@ -31,7 +31,8 @@ try:
         QPushButton, QSpinBox, QDoubleSpinBox, QSlider, QLabel,
         QFileDialog, QInputDialog, QStyle, QProxyStyle, QSizePolicy, QDockWidget,
         QListWidget, QAbstractItemView, QDialog, QGridLayout, QLineEdit,
-        QComboBox, QMessageBox, QCheckBox, QToolBar, QTreeWidget, QTreeWidgetItem
+        QComboBox, QMessageBox, QCheckBox, QToolBar, QTreeWidget, QTreeWidgetItem,
+        QSystemTrayIcon, QMenu
     )
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
     from PySide6.QtCore import (
@@ -62,7 +63,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "0.1" + __package_type__
+__version__ = "0.2" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_ID = "io.github.kyuyrii.dogalire"
@@ -204,6 +205,8 @@ def create_default_settings() -> dict:
             "windowSize": [680, 478],
             "isMaximized": False,
             "playlist_visible": False,
+            "playlist_width": 320,
+            "start_minimized": False,
         }
     }
 
@@ -382,8 +385,8 @@ class ColumnMenuStyle(QProxyStyle):
 
 def build_ytdl_format(max_res: str) -> str:
     if max_res and max_res != "auto" and max_res.isdigit():
-        return f"bestvideo[height<=?{max_res}]+bestaudio/best[height<=?{max_res}]/best"
-    return "bestvideo+bestaudio/best"
+        return f"bestvideo[height<=?{max_res}][protocol!*=m3u8]+bestaudio[protocol!*=m3u8]/bestvideo[height<=?{max_res}]+bestaudio/best[height<=?{max_res}]/best"
+    return "bestvideo[protocol!*=m3u8]+bestaudio[protocol!*=m3u8]/bestvideo+bestaudio/best"
 
 class SettingsDialog(QDialog):
     def __init__(self, parent=None):
@@ -584,6 +587,7 @@ class Dogalire(QMainWindow):
         self._is_idle = True
         self._is_paused = True
         self._duration = 0.0
+        self._last_notified_title = ""
         self.inhibit_cookie = None
         self.bus = None
 
@@ -592,11 +596,14 @@ class Dogalire(QMainWindow):
         self._setup_playlist_dock()
         self._setup_shortcuts()
         self._setup_mpv_observers()
+        self._setup_tray()
 
         # Populate initial empty track menus
         self._rebuild_track_menus([])
 
-        if self.settings["window"].get("isMaximized", False):
+        if self.settings["window"].get("start_minimized", False) and self.tray_icon.isSystemTrayAvailable():
+            self.hide()
+        elif self.settings["window"].get("isMaximized", False):
             self.showMaximized()
         else:
             self.show()
@@ -660,6 +667,61 @@ class Dogalire(QMainWindow):
         about_action = QAction(tr("ABOUT_DOGALIRE"), self)
         about_action.triggered.connect(self.show_about)
         extra_menu.addAction(about_action)
+
+    def _setup_tray(self):
+        self.tray_icon = QSystemTrayIcon(self)
+        self.tray_icon.setIcon(self.windowIcon())
+        self.tray_icon.setToolTip(self.windowTitle())
+        self.windowTitleChanged.connect(self.tray_icon.setToolTip)
+
+        tray_menu = QMenu()
+
+        # Play / Pause
+        tray_menu.addAction(self.play_action)
+
+        # Previous / Next
+        tray_menu.addAction(self.prev_action)
+        tray_menu.addAction(self.next_action)
+
+        # Show/Hide Window
+        self.change_visibility = QAction(tr("CHANGE_VISIBILITY"), self)
+        self.change_visibility.setIcon(QIcon.fromTheme("view-restore"))
+        self.change_visibility.triggered.connect(self.toggle_window)
+        tray_menu.addAction(self.change_visibility)
+
+        # Quit
+        close_dogalire = QAction(tr("CLOSE_DOGALIRE"), self)
+        close_dogalire.setIcon(QIcon.fromTheme("window-close"))
+        close_dogalire.triggered.connect(self.quit_app)
+        tray_menu.addAction(close_dogalire)
+
+        self.tray_icon.setContextMenu(tray_menu)
+        self.tray_icon.activated.connect(self.icon_activated)
+        self.tray_icon.show()
+
+    def icon_activated(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.toggle_window()
+
+    def toggle_window(self):
+        if self.isVisible():
+            is_pl_visible = (
+                self._playlist_was_visible
+                if (self.isFullScreen() and not self.controls_dock.isVisible())
+                else self.playlist_dock.isVisible()
+            )
+            self.settings["window"]["playlist_visible"] = is_pl_visible
+            if self.playlist_dock.isVisible() and self.playlist_dock.width() >= 140:
+                self.settings["window"]["playlist_width"] = self.playlist_dock.width()
+            self.hide()
+        else:
+            self.show()
+            self.raise_()
+            self.activateWindow()
+
+    def quit_app(self):
+        self.close()
+        QApplication.quit()
 
     def _setup_ui(self):
         # OpenGL video viewport
@@ -802,7 +864,7 @@ class Dogalire(QMainWindow):
         self.playlist_dock.setAllowedAreas(
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
-        self.playlist_dock.setMinimumWidth(190)
+        self.playlist_dock.setMinimumWidth(140)
 
         dock_content = QWidget()
         dock_layout = QVBoxLayout(dock_content)
@@ -814,14 +876,15 @@ class Dogalire(QMainWindow):
         playlist_toolbar.setFloatable(False)
         playlist_toolbar.setIconSize(QSize(24, 24))
 
-        self.remove_action = QAction(
-            QIcon.fromTheme("list-remove"),
-            tr("REMOVE_SELECTED"),
+        self.search_playlist_action = QAction(
+            QIcon.fromTheme("system-search"),
+            tr("SEARCH"),
             self,
         )
-        self.remove_action.setEnabled(False)
-        self.remove_action.triggered.connect(self._remove_selected_playlist_item)
-        playlist_toolbar.addAction(self.remove_action)
+        self.search_playlist_action.setCheckable(True)
+        self.search_playlist_action.setEnabled(False)
+        self.search_playlist_action.triggered.connect(self._toggle_playlist_search)
+        playlist_toolbar.addAction(self.search_playlist_action)
 
         self.loop_action = QAction(
             QIcon.fromTheme("media-playlist-repeat"),
@@ -852,6 +915,33 @@ class Dogalire(QMainWindow):
         self.save_playlist_action.triggered.connect(self._save_playlist)
         playlist_toolbar.addAction(self.save_playlist_action)
 
+        self.move_up_action = QAction(
+            QIcon.fromTheme("go-up"),
+            tr("MOVE_UP"),
+            self,
+        )
+        self.move_up_action.setEnabled(False)
+        self.move_up_action.triggered.connect(self._move_playlist_item_up)
+        playlist_toolbar.addAction(self.move_up_action)
+
+        self.move_down_action = QAction(
+            QIcon.fromTheme("go-down"),
+            tr("MOVE_DOWN"),
+            self,
+        )
+        self.move_down_action.setEnabled(False)
+        self.move_down_action.triggered.connect(self._move_playlist_item_down)
+        playlist_toolbar.addAction(self.move_down_action)
+
+        self.remove_action = QAction(
+            QIcon.fromTheme("list-remove"),
+            tr("REMOVE_SELECTED"),
+            self,
+        )
+        self.remove_action.setEnabled(False)
+        self.remove_action.triggered.connect(self._remove_selected_playlist_item)
+        playlist_toolbar.addAction(self.remove_action)
+
         self.clear_action = QAction(
             QIcon.fromTheme(
                 "edit-clear",
@@ -866,6 +956,13 @@ class Dogalire(QMainWindow):
 
         dock_layout.addWidget(playlist_toolbar)
 
+        self.playlist_search_bar = QLineEdit()
+        self.playlist_search_bar.setPlaceholderText(tr("SEARCH"))
+        self.playlist_search_bar.textChanged.connect(self._filter_playlist)
+        self.playlist_search_bar.installEventFilter(self)
+        self.playlist_search_bar.setVisible(False)
+        dock_layout.addWidget(self.playlist_search_bar)
+
         self.playlist_widget = QListWidget()
         self.playlist_widget.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.playlist_widget.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -873,10 +970,14 @@ class Dogalire(QMainWindow):
         self.playlist_widget.model().rowsMoved.connect(self._on_playlist_rows_moved)
         QShortcut(QKeySequence(Qt.Key.Key_Return), self.playlist_widget, self._play_selected_playlist_item, context=Qt.ShortcutContext.WidgetShortcut)
         QShortcut(QKeySequence(Qt.Key.Key_Enter), self.playlist_widget, self._play_selected_playlist_item, context=Qt.ShortcutContext.WidgetShortcut)
+        QShortcut(QKeySequence(Qt.Key.Key_Delete), self.playlist_widget, self._remove_selected_playlist_item, context=Qt.ShortcutContext.WidgetShortcut)
         dock_layout.addWidget(self.playlist_widget)
 
         self.playlist_dock.setWidget(dock_content)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.playlist_dock)
+        playlist_width = self.settings["window"].get("playlist_width", 320)
+        if isinstance(playlist_width, int) and playlist_width >= 140:
+            self.resizeDocks([self.playlist_dock], [playlist_width], Qt.Orientation.Horizontal)
         if self.settings["window"].get("playlist_visible", False):
             self.playlist_dock.show()
         else:
@@ -887,17 +988,18 @@ class Dogalire(QMainWindow):
         QShortcut(QKeySequence("Ctrl+I"), self, self.open_folder_dialog)
         if self.has_ytdlp:
             QShortcut(QKeySequence("Ctrl+U"), self, self.open_url_dialog)
+        QShortcut(QKeySequence("Ctrl+S"), self, self._activate_playlist_search_shortcut)
         QShortcut(QKeySequence("F1"), self, self.show_shortcuts)
         QShortcut(QKeySequence("Space"), self, lambda: self.mpv.command_async("cycle", "pause"))
-        QShortcut(QKeySequence("F"), self, self._toggle_fullscreen)
-        QShortcut(QKeySequence("H"), self, self.toggle_ui)
+        QShortcut(QKeySequence("Ctrl+F"), self, self._toggle_fullscreen)
+        QShortcut(QKeySequence("Ctrl+H"), self, self.toggle_ui)
         QShortcut(QKeySequence("Left"), self, lambda: self.mpv.command_async("seek", -5))
         QShortcut(QKeySequence("Right"), self, lambda: self.mpv.command_async("seek", 5))
         QShortcut(QKeySequence("Ctrl+Left"), self, lambda: self.mpv.command_async("playlist-prev"))
         QShortcut(QKeySequence("Ctrl+Right"), self, lambda: self.mpv.command_async("playlist-next"))
         QShortcut(QKeySequence("Up"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() + 5))
         QShortcut(QKeySequence("Down"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() - 5))
-        QShortcut(QKeySequence("P"), self, self._toggle_playlist_dock)
+        QShortcut(QKeySequence("Ctrl+P"), self, self._toggle_playlist_dock)
 
     def _setup_mpv_observers(self):
         self.sig_time_pos.connect(self._update_time_ui)
@@ -1060,19 +1162,32 @@ class Dogalire(QMainWindow):
     def _update_window_title(self, filename: str):
         if filename:
             self.setWindowTitle(f"{tr('APP_NAME')} — {filename}")
+            if (
+                filename != self._last_notified_title
+                and (not self.isVisible() or self.isMinimized())
+                and hasattr(self, "tray_icon")
+                and self.tray_icon.supportsMessages()
+            ):
+                self._last_notified_title = filename
+                self.tray_icon.showMessage(
+                    tr("APP_NAME"),
+                    filename,
+                    self.windowIcon(),
+                )
         else:
             self.setWindowTitle(tr("APP_NAME"))
+            self._last_notified_title = ""
 
     def _update_pause_ui(self, paused: bool):
         self._is_paused = paused
+        self._sync_inhibit()
         if paused:
-            self._stop_inhibit()
             self.play_action.setIcon(QIcon.fromTheme("media-playback-start"))
+            self.play_action.setText(tr("PLAY"))
             self.play_action.setToolTip(tr("PLAY"))
         else:
-            if self.gl_widget.has_video and not self._is_idle:
-                self._start_inhibit()
             self.play_action.setIcon(QIcon.fromTheme("media-playback-pause"))
+            self.play_action.setText(tr("PAUSE"))
             self.play_action.setToolTip(tr("PAUSE"))
 
     def _update_duration_ui(self, duration: float):
@@ -1107,10 +1222,7 @@ class Dogalire(QMainWindow):
     def _on_vid_changed(self, has_video: bool):
         if has_video:
             self.gl_widget.update()
-        if has_video and not self._is_paused and not self._is_idle:
-            self._start_inhibit()
-        else:
-            self._stop_inhibit()
+        self._sync_inhibit()
 
     def _on_seek_start(self):
         self._is_seeking = True
@@ -1287,8 +1399,12 @@ class Dogalire(QMainWindow):
 
     def _toggle_fullscreen(self):
         if self.isFullScreen():
-            self.showNormal()
             self._set_ui_visible(True)
+            if self._was_maximized_before_fs:
+                self._was_maximized_before_fs = False
+                self.showMaximized()
+            else:
+                self.showNormal()
         else:
             self._was_maximized_before_fs = self.isMaximized()
             self.showFullScreen()
@@ -1296,10 +1412,15 @@ class Dogalire(QMainWindow):
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == event.Type.WindowStateChange:
-            was_fs = bool(event.oldState() & Qt.WindowState.WindowFullScreen)
-            if was_fs and not self.isFullScreen() and self._was_maximized_before_fs:
-                self._was_maximized_before_fs = False
-                QTimer.singleShot(0, self.showMaximized)
+            self._sync_inhibit()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._sync_inhibit()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_inhibit()
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Wheel and obj is self.seek_slider and self.seek_slider.isEnabled():
@@ -1309,12 +1430,28 @@ class Dogalire(QMainWindow):
             elif delta < 0:
                 self.mpv.command_async("seek", -5)
             return True
+        if event.type() == QEvent.Type.KeyPress and obj is getattr(self, "playlist_search_bar", None):
+            if event.modifiers() == Qt.KeyboardModifier.ControlModifier and event.key() in (
+                Qt.Key.Key_Up,
+                Qt.Key.Key_Down,
+            ):
+                step = -1 if event.key() == Qt.Key.Key_Up else 1
+                self._step_visible_playlist_item(step)
+                return True
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self._play_selected_playlist_item()
+                return True
+            if event.key() == Qt.Key.Key_Delete and self.playlist_search_bar.cursorPosition() == len(self.playlist_search_bar.text()):
+                self._remove_selected_playlist_item()
+                return True
         return super().eventFilter(obj, event)
 
     # --- Playlist Management ---
 
     def _toggle_playlist_dock(self):
         will_show = not self.playlist_dock.isVisible()
+        if not will_show and self.playlist_dock.width() >= 140:
+            self.settings["window"]["playlist_width"] = self.playlist_dock.width()
         self.playlist_dock.setVisible(will_show)
         self.playlist_action.setChecked(will_show)
         if will_show:
@@ -1322,11 +1459,105 @@ class Dogalire(QMainWindow):
             if self.playlist_widget.count() > 0 and self.playlist_widget.currentRow() < 0:
                 self.playlist_widget.setCurrentRow(0)
 
+    def _toggle_playlist_search(self, checked: bool):
+        self.playlist_search_bar.setVisible(checked)
+        if checked:
+            self.playlist_search_bar.setFocus()
+            self.playlist_search_bar.selectAll()
+        else:
+            self.playlist_search_bar.clear()
+            self.playlist_widget.setFocus()
+
+    def _activate_playlist_search_shortcut(self):
+        if not self.search_playlist_action.isEnabled():
+            return
+        if not self.playlist_dock.isVisible():
+            self._toggle_playlist_dock()
+            if not self.search_playlist_action.isChecked():
+                self.search_playlist_action.setChecked(True)
+                self._toggle_playlist_search(True)
+            return
+
+        will_open = not self.search_playlist_action.isChecked()
+        self.search_playlist_action.setChecked(will_open)
+        self._toggle_playlist_search(will_open)
+
+    def _step_visible_playlist_item(self, step: int):
+        count = self.playlist_widget.count()
+        if count == 0:
+            return
+        curr = self.playlist_widget.currentRow()
+        idx = curr + step if curr >= 0 else (0 if step > 0 else count - 1)
+        while 0 <= idx < count:
+            item = self.playlist_widget.item(idx)
+            if item and not item.isHidden():
+                self.playlist_widget.setCurrentRow(idx)
+                self.playlist_widget.scrollToItem(item)
+                return
+            idx += step
+
+    def _filter_playlist(self, text: str):
+        query = text.strip().lower()
+        is_filtering = bool(query)
+
+        if is_filtering:
+            for idx in range(self.playlist_widget.count()):
+                item = self.playlist_widget.item(idx)
+                item.setHidden(query not in item.text().lower())
+            self.playlist_widget.sortItems(Qt.SortOrder.AscendingOrder)
+            curr = self.playlist_widget.currentItem()
+            if curr is None or curr.isHidden():
+                for idx in range(self.playlist_widget.count()):
+                    item = self.playlist_widget.item(idx)
+                    if not item.isHidden():
+                        self.playlist_widget.setCurrentRow(idx)
+                        self.playlist_widget.scrollToItem(item)
+                        break
+        else:
+            # Restore exact MPV playlist order without rebuilding
+            items_by_mpv_idx = {}
+            for idx in range(self.playlist_widget.count()):
+                item = self.playlist_widget.item(idx)
+                mpv_idx = item.data(Qt.ItemDataRole.UserRole + 1)
+                items_by_mpv_idx[mpv_idx] = item
+
+            current_item = self.playlist_widget.currentItem()
+            self.playlist_widget.blockSignals(True)
+            for mpv_idx in sorted(items_by_mpv_idx.keys()):
+                item = items_by_mpv_idx[mpv_idx]
+                row = self.playlist_widget.row(item)
+                if row != mpv_idx:
+                    taken = self.playlist_widget.takeItem(row)
+                    self.playlist_widget.insertItem(mpv_idx, taken)
+                item.setHidden(False)
+            if current_item:
+                self.playlist_widget.setCurrentItem(current_item)
+            self.playlist_widget.blockSignals(False)
+
+        has_multiple = self.playlist_widget.count() > 1
+        can_move = has_multiple and not is_filtering
+        self.move_up_action.setEnabled(can_move)
+        self.move_down_action.setEnabled(can_move)
+        self.playlist_widget.setDragDropMode(
+            QAbstractItemView.DragDropMode.NoDragDrop
+            if is_filtering
+            else QAbstractItemView.DragDropMode.InternalMove
+        )
+
+        if not is_filtering:
+            current = self.playlist_widget.currentItem()
+            if current:
+                self.playlist_widget.scrollToItem(current)
+
     def _rebuild_playlist_widget(self, playlist: list):
         scrollbar = self.playlist_widget.verticalScrollBar()
         scroll_pos = scrollbar.value()
         prev_item = self.playlist_widget.currentItem()
-        prev_filename = prev_item.data(Qt.ItemDataRole.UserRole) if prev_item else None
+        prev_filename = (
+            prev_item.data(Qt.ItemDataRole.UserRole)
+            if (prev_item and not prev_item.isHidden())
+            else None
+        )
 
         self.playlist_widget.setAutoScroll(False)
         self.playlist_widget.blockSignals(True)
@@ -1349,6 +1580,7 @@ class Dogalire(QMainWindow):
             self.playlist_widget.addItem(display_name)
             list_item = self.playlist_widget.item(idx)
             list_item.setData(Qt.ItemDataRole.UserRole, filename)
+            list_item.setData(Qt.ItemDataRole.UserRole + 1, idx)
 
             if prev_filename and filename == prev_filename and restored_row == -1:
                 restored_row = idx
@@ -1368,6 +1600,11 @@ class Dogalire(QMainWindow):
         count = self.playlist_widget.count()
         has_items = count > 0
         has_multiple = count > 1
+        self.search_playlist_action.setEnabled(has_items)
+        if not has_items:
+            if self.search_playlist_action.isChecked():
+                self.search_playlist_action.setChecked(False)
+            self._toggle_playlist_search(False)
         self.remove_action.setEnabled(has_items)
         self.loop_action.setEnabled(has_items)
         self.save_playlist_action.setEnabled(has_items)
@@ -1378,17 +1615,18 @@ class Dogalire(QMainWindow):
 
         self.playlist_widget.blockSignals(False)
         self.playlist_widget.setAutoScroll(True)
+        self._filter_playlist(self.playlist_search_bar.text())
         QTimer.singleShot(0, partial(scrollbar.setValue, scroll_pos))
 
     def _on_playlist_item_activated(self, item):
-        row = self.playlist_widget.row(item)
-        if row >= 0:
-            self.mpv.command_async("playlist-play-index", row)
+        mpv_idx = item.data(Qt.ItemDataRole.UserRole + 1)
+        if mpv_idx is not None and mpv_idx >= 0:
+            self.mpv.command_async("playlist-play-index", mpv_idx)
             self.mpv.pause = False
 
     def _play_selected_playlist_item(self):
         item = self.playlist_widget.currentItem()
-        if item:
+        if item and not item.isHidden():
             self._on_playlist_item_activated(item)
 
     def _on_playlist_rows_moved(self, _parent, start: int, _end: int, _dest, row: int):
@@ -1397,21 +1635,53 @@ class Dogalire(QMainWindow):
             self.mpv.command("playlist-move", start, row)
 
     def _remove_selected_playlist_item(self):
-        row = self.playlist_widget.currentRow()
-        if row >= 0:
+        item = self.playlist_widget.currentItem()
+        if item and not item.isHidden():
+            mpv_idx = item.data(Qt.ItemDataRole.UserRole + 1)
+            row = self.playlist_widget.row(item)
             self.playlist_widget.takeItem(row)
-            self.mpv.command_async("playlist-remove", row)
+            if mpv_idx is not None and mpv_idx >= 0:
+                self.mpv.command_async("playlist-remove", mpv_idx)
+
+    def _move_playlist_item_up(self):
+        row = self.playlist_widget.currentRow()
+        if row > 0:
+            self.mpv.command("playlist-move", row, row - 1)
+
+    def _move_playlist_item_down(self):
+        row = self.playlist_widget.currentRow()
+        if 0 <= row < self.playlist_widget.count() - 1:
+            self.mpv.command("playlist-move", row, row + 2)
 
     def _clear_playlist(self):
+        if self.playlist_search_bar.text().strip():
+            visible_indices = []
+            for idx in range(self.playlist_widget.count()):
+                item = self.playlist_widget.item(idx)
+                if not item.isHidden():
+                    mpv_idx = item.data(Qt.ItemDataRole.UserRole + 1)
+                    if mpv_idx is not None and mpv_idx >= 0:
+                        visible_indices.append(mpv_idx)
+
+            for mpv_idx in sorted(visible_indices, reverse=True):
+                self.mpv.command("playlist-remove", mpv_idx)
+            return
+
         self.playlist_widget.clear()
         self.remove_action.setEnabled(False)
         self.loop_action.setEnabled(False)
         self.loop_action.setChecked(False)
         self.mpv.loop_playlist = "no"
+        self.search_playlist_action.setEnabled(False)
+        self.search_playlist_action.setChecked(False)
+        self.playlist_search_bar.clear()
+        self.playlist_search_bar.setVisible(False)
         self.save_playlist_action.setEnabled(False)
         self.clear_action.setEnabled(False)
         self.shuffle_action.setEnabled(False)
         self.shuffle_action.setChecked(False)
+        self.move_up_action.setEnabled(False)
+        self.move_down_action.setEnabled(False)
         self.prev_action.setEnabled(False)
         self.next_action.setEnabled(False)
         self.mpv.command("stop")
@@ -1507,12 +1777,14 @@ class Dogalire(QMainWindow):
             (tr("OPEN_FOLDER"), fmt_key("Ctrl+I")),
             (tr("OPEN_URL"), fmt_key("Ctrl+U")),
             (f"{tr('PLAY')} / {tr('PAUSE')}", fmt_key("Space")),
-            (tr("FULLSCREEN"), f"F / {tr('DOUBLE_CLICK')}"),
-            (tr("TOGGLE_FULLSCREEN_UI"), f"H / {tr('RIGHT_CLICK')}"),
-            (tr("PLAYLIST"), "P"),
+            (tr("FULLSCREEN"), f"{fmt_key('Ctrl+F')} / {tr('DOUBLE_CLICK')}"),
+            (tr("TOGGLE_FULLSCREEN_UI"), f"{fmt_key('Ctrl+H')} / {tr('RIGHT_CLICK')}"),
+            (tr("PLAYLIST"), fmt_key("Ctrl+P")),
+            (tr("SEARCH"), fmt_key("Ctrl+S")),
             (tr("PLAYLIST_PREV_ITEM"), fmt_key("Ctrl+Up")),
             (tr("PLAYLIST_NEXT_ITEM"), fmt_key("Ctrl+Down")),
             (tr("PLAY_SELECTED"), fmt_key("Return")),
+            (tr("REMOVE_SELECTED"), fmt_key("Delete")),
             (tr("PREVIOUS"), fmt_key("Ctrl+Left")),
             (tr("NEXT"), fmt_key("Ctrl+Right")),
             (tr("SEEK_BACKWARD"), f"{fmt_key('Left')} / {tr('WHEEL_DOWN')}"),
@@ -1553,6 +1825,19 @@ class Dogalire(QMainWindow):
             tr("ABOUT_DOGALIRE"),
             tr("ABOUT_TEXT_HTML"),
         )
+
+    def _sync_inhibit(self):
+        should_inhibit = (
+            self.gl_widget.has_video
+            and not self._is_paused
+            and not self._is_idle
+            and self.isVisible()
+            and not self.isMinimized()
+        )
+        if should_inhibit:
+            self._start_inhibit()
+        else:
+            self._stop_inhibit()
 
     def _start_inhibit(self):
         if self.inhibit_cookie is not None:
@@ -1636,14 +1921,18 @@ class Dogalire(QMainWindow):
 
     def closeEvent(self, event):
         self._stop_inhibit()
-        self.settings["window"]["windowSize"] = [self.width(), self.height()]
-        self.settings["window"]["isMaximized"] = self.isMaximized()
-        is_pl_visible = (
-            self._playlist_was_visible
-            if (self.isFullScreen() and not self.controls_dock.isVisible())
-            else self.playlist_dock.isVisible()
-        )
-        self.settings["window"]["playlist_visible"] = is_pl_visible
+        self.settings["window"]["start_minimized"] = not self.isVisible()
+        if self.isVisible():
+            self.settings["window"]["windowSize"] = [self.width(), self.height()]
+            self.settings["window"]["isMaximized"] = self.isMaximized()
+            is_pl_visible = (
+                self._playlist_was_visible
+                if (self.isFullScreen() and not self.controls_dock.isVisible())
+                else self.playlist_dock.isVisible()
+            )
+            self.settings["window"]["playlist_visible"] = is_pl_visible
+            if self.playlist_dock.isVisible() and self.playlist_dock.width() >= 140:
+                self.settings["window"]["playlist_width"] = self.playlist_dock.width()
         save_settings(self.settings)
 
         try:
@@ -1651,6 +1940,7 @@ class Dogalire(QMainWindow):
         except Exception:
             pass
         self.gl_widget.cleanup()
+        self.tray_icon.hide()
         event.accept()
 
 
