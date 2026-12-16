@@ -36,7 +36,7 @@ try:
     )
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
     from PySide6.QtCore import (
-        Qt, Signal, QSize, QTimer, QTranslator, QLibraryInfo, QEvent
+        Qt, Signal, QSize, QTimer, QTranslator, QLibraryInfo, QEvent, QLocale
     )
     from PySide6.QtGui import (
         QIcon, QKeySequence, QShortcut, QOpenGLContext, QAction, QActionGroup, QOpenGLFunctions
@@ -63,7 +63,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "0.3" + __package_type__
+__version__ = "0.4" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_ID = "io.github.kyuyrii.dogalire"
@@ -108,22 +108,9 @@ def dump_toml(data: dict, file_obj) -> None:
 
     file_obj.write("\n".join(lines) + "\n")
 
-# Translation System
-try:
-    locale.setlocale(locale.LC_ALL, '')
-    LANG, _ = locale.getlocale(locale.LC_CTYPE)
-except locale.Error:
-    LANG = 'en_US'
-
-if not LANG:
-    LANG = 'en_US'
-
-locale.setlocale(locale.LC_NUMERIC, "C")
-
 # Loads translations from TOML files.
 def load_translations():
     toml_translations = {}
-    toml_languages = {}
 
     # Translation folders
     translation_dirs = [
@@ -153,21 +140,28 @@ def load_translations():
                     # Add to translations
                     toml_translations[lang_code] = lang_data
 
-                    # Adds to supported languages
                     lang_name = lang_data.get("language_name", lang_code)
-                    toml_languages[lang_name] = lang_code
-
                     print(f"[Dogalire]: Loaded translation: {lang_name} ({lang_code})")
 
                 except Exception as e:
                     print(f"[Dogalire]: Error loading translation {toml_file}: {e}")
 
-    return toml_translations, toml_languages
+    return toml_translations
+
+def resolve_language(translations: dict) -> str:
+    for ui_lang in QLocale.system().uiLanguages():
+        normalized = ui_lang.replace("-", "_")
+        if normalized in translations:
+            return normalized
+        base = normalized.split("_")[0].lower()
+        for code in translations:
+            if code.split("_")[0].lower() == base:
+                return code
+    return "en_US"
 
 # Load translations
-available_translations, available_languages = load_translations()
-if LANG not in available_translations:
-    LANG = 'en_US'
+available_translations = load_translations()
+LANG = resolve_language(available_translations)
 
 def tr(key, **kwargs):
     # Get the translated string from external translations
@@ -195,11 +189,11 @@ def create_default_settings() -> dict:
         "player": {
             "volume": 100,
             "sub_scale": 1.0,
-            "language": LANG if LANG else "en_US",
             "audio_lang": "",
             "sub_lang": "",
             "ytdl_max_res": "auto",
             "scan_subfolders": False,
+            "disable_hwdec": False,
         },
         "window": {
             "windowSize": [680, 478],
@@ -242,12 +236,6 @@ def load_settings() -> dict:
         for key in list(data[section].keys()):
             if key not in defaults[section]:
                 del data[section][key]
-
-    # Validate language
-    saved_lang = data["player"].get("language", "en_US")
-    if saved_lang not in available_translations:
-        data["player"]["language"] = "en_US"
-        save_settings(data)
 
     return data
 
@@ -398,36 +386,23 @@ class SettingsDialog(QDialog):
 
         layout = QGridLayout(self)
 
-        # Language Choice
-        lang_label = QLabel(tr("LANGUAGE"))
-        self.lang_combo = QComboBox()
-        self.lang_combo.addItems(available_languages.keys())
-        saved_lang = self.settings["player"].get("language", LANG)
-        lang_codes = list(available_languages.values())
-        if saved_lang in lang_codes:
-            self.lang_combo.setCurrentIndex(lang_codes.index(saved_lang))
-        elif lang_codes:
-            self.lang_combo.setCurrentIndex(0)
-        layout.addWidget(lang_label, 0, 0)
-        layout.addWidget(self.lang_combo, 0, 1)
-
         # Preferred Audio Language
         audio_lang_label = QLabel(tr("PREFERRED_AUDIO_LANG"))
         self.audio_lang_input = QLineEdit()
         self.audio_lang_input.setPlaceholderText(tr("LANG_PLACEHOLDER"))
         self.audio_lang_input.setText(self.settings["player"].get("audio_lang", ""))
-        layout.addWidget(audio_lang_label, 1, 0)
-        layout.addWidget(self.audio_lang_input, 1, 1)
+        layout.addWidget(audio_lang_label, 0, 0)
+        layout.addWidget(self.audio_lang_input, 0, 1)
 
         # Preferred Subtitle Language
         sub_lang_label = QLabel(tr("PREFERRED_SUB_LANG"))
         self.sub_lang_input = QLineEdit()
         self.sub_lang_input.setPlaceholderText(tr("LANG_PLACEHOLDER"))
         self.sub_lang_input.setText(self.settings["player"].get("sub_lang", ""))
-        layout.addWidget(sub_lang_label, 2, 0)
-        layout.addWidget(self.sub_lang_input, 2, 1)
+        layout.addWidget(sub_lang_label, 1, 0)
+        layout.addWidget(self.sub_lang_input, 1, 1)
 
-        row = 3
+        row = 2
         self.res_combo = None
         has_ytdlp = getattr(parent, "has_ytdlp", False)
 
@@ -463,6 +438,12 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.scan_subfolders_checkbox, row, 0, 1, 2)
         row += 1
 
+        # Disable hardware decoding
+        self.disable_hwdec_checkbox = QCheckBox(tr("DISABLE_HWDEC"))
+        self.disable_hwdec_checkbox.setChecked(self.settings["player"].get("disable_hwdec", False))
+        layout.addWidget(self.disable_hwdec_checkbox, row, 0, 1, 2)
+        row += 1
+
         # Save button
         save_action = QPushButton(tr("SAVE_BUTTON"))
         save_action.clicked.connect(self.save_and_close)
@@ -476,10 +457,6 @@ class SettingsDialog(QDialog):
         super().keyPressEvent(event)
 
     def save_and_close(self):
-        if available_languages:
-            selected_index = self.lang_combo.currentIndex()
-            self.settings["player"]["language"] = list(available_languages.values())[selected_index]
-
         audio_lang = self.audio_lang_input.text().strip()
         sub_lang = self.sub_lang_input.text().strip()
         max_res = (
@@ -488,25 +465,28 @@ class SettingsDialog(QDialog):
             else self.settings["player"].get("ytdl_max_res", "auto")
         )
         scan_subfolders = self.scan_subfolders_checkbox.isChecked()
+        disable_hwdec = self.disable_hwdec_checkbox.isChecked()
 
         self.settings["player"]["audio_lang"] = audio_lang
         self.settings["player"]["sub_lang"] = sub_lang
         self.settings["player"]["ytdl_max_res"] = max_res
         self.settings["player"]["scan_subfolders"] = scan_subfolders
+        self.settings["player"]["disable_hwdec"] = disable_hwdec
 
         save_settings(self.settings)
 
         parent = self.parent()
         if parent and hasattr(parent, "mpv"):
-            parent.settings["player"]["language"] = self.settings["player"]["language"]
             parent.settings["player"]["audio_lang"] = audio_lang
             parent.settings["player"]["sub_lang"] = sub_lang
             parent.settings["player"]["ytdl_max_res"] = max_res
             parent.settings["player"]["scan_subfolders"] = scan_subfolders
+            parent.settings["player"]["disable_hwdec"] = disable_hwdec
             parent.mpv.alang = audio_lang
             parent.mpv.slang = sub_lang
             parent.mpv.ytdl_format = build_ytdl_format(max_res)
             parent.mpv.directory_mode = "auto" if scan_subfolders else "ignore"
+            parent.mpv.hwdec = "no" if disable_hwdec else "auto-copy-safe"
 
         self.accept()
 
@@ -566,7 +546,7 @@ class Dogalire(QMainWindow):
             load_console=False,
             load_scripts=False,
             keep_open=True,
-            hwdec="auto-safe",
+            hwdec="no" if self.settings["player"].get("disable_hwdec", False) else "auto-copy-safe",
             watch_later_directory=str(mpv_watch_later_dir),
             audio_display="external-first",
             directory_mode="auto" if self.settings["player"].get("scan_subfolders", False) else "ignore",
@@ -1275,11 +1255,11 @@ class Dogalire(QMainWindow):
         self.video_submenu.clear()
         self._clear_action_group(self.video_action_group)
 
-        add_video_action = QAction(tr("ADD_EXTERNAL_FILE"), self)
+        add_video_action = QAction(tr("ADD_EXTERNAL_FILE"), self.video_submenu)
         add_video_action.triggered.connect(self.add_external_video_dialog)
         self.video_submenu.addAction(add_video_action)
 
-        none_video_action = QAction(tr("DISABLE"), self)
+        none_video_action = QAction(tr("DISABLE"), self.video_submenu)
         none_video_action.setCheckable(True)
         none_video_action.triggered.connect(partial(self._select_video_track, 0))
         self.video_action_group.addAction(none_video_action)
@@ -1289,11 +1269,11 @@ class Dogalire(QMainWindow):
         self.audio_submenu.clear()
         self._clear_action_group(self.audio_action_group)
 
-        add_audio_action = QAction(tr("ADD_EXTERNAL_FILE"), self)
+        add_audio_action = QAction(tr("ADD_EXTERNAL_FILE"), self.audio_submenu)
         add_audio_action.triggered.connect(self.add_external_audio_dialog)
         self.audio_submenu.addAction(add_audio_action)
 
-        none_audio_action = QAction(tr("DISABLE"), self)
+        none_audio_action = QAction(tr("DISABLE"), self.audio_submenu)
         none_audio_action.setCheckable(True)
         none_audio_action.triggered.connect(partial(self._select_audio_track, 0))
         self.audio_action_group.addAction(none_audio_action)
@@ -1303,11 +1283,11 @@ class Dogalire(QMainWindow):
         self.sub_submenu.clear()
         self._clear_action_group(self.sub_action_group)
 
-        add_sub_action = QAction(tr("ADD_EXTERNAL_FILE"), self)
+        add_sub_action = QAction(tr("ADD_EXTERNAL_FILE"), self.sub_submenu)
         add_sub_action.triggered.connect(self.add_external_subtitle_dialog)
         self.sub_submenu.addAction(add_sub_action)
 
-        none_sub_action = QAction(tr("DISABLE"), self)
+        none_sub_action = QAction(tr("DISABLE"), self.sub_submenu)
         none_sub_action.setCheckable(True)
         none_sub_action.triggered.connect(partial(self._select_sub_track, 0))
         self.sub_action_group.addAction(none_sub_action)
@@ -1324,7 +1304,7 @@ class Dogalire(QMainWindow):
             label = self._format_track_label(track)
 
             if ttype == "video":
-                action = QAction(label, self)
+                action = QAction(label, self.video_submenu)
                 action.setCheckable(True)
                 action.setChecked(is_selected)
                 action.triggered.connect(partial(self._select_video_track, tid))
@@ -1334,7 +1314,7 @@ class Dogalire(QMainWindow):
                     has_selected_video = True
 
             elif ttype == "audio":
-                action = QAction(label, self)
+                action = QAction(label, self.audio_submenu)
                 action.setCheckable(True)
                 action.setChecked(is_selected)
                 action.triggered.connect(partial(self._select_audio_track, tid))
@@ -1344,7 +1324,7 @@ class Dogalire(QMainWindow):
                     has_selected_audio = True
 
             elif ttype == "sub":
-                action = QAction(label, self)
+                action = QAction(label, self.sub_submenu)
                 action.setCheckable(True)
                 action.setChecked(is_selected)
                 action.triggered.connect(partial(self._select_sub_track, tid))
@@ -1954,7 +1934,6 @@ class Dogalire(QMainWindow):
 
 if __name__ == "__main__":
     settings = load_settings()
-    LANG = settings["player"].get("language", LANG)
 
     app = QApplication(sys.argv)
     # QApplication resets process locale; force LC_NUMERIC back to "C"
@@ -1963,7 +1942,7 @@ if __name__ == "__main__":
 
     translator = QTranslator()
     translations_path = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
-    if translator.load(f"qt_{LANG}", translations_path):
+    if translator.load(QLocale(LANG), "qt", "_", translations_path):
         app.installTranslator(translator)
 
     # Paths passed via CLI arguments
