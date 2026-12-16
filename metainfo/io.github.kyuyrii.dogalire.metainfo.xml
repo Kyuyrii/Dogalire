@@ -32,6 +32,14 @@
     </p>
   </description>
   <releases>
+    <release version="0.3" date="2026-12-15">
+      <description>
+        <ul>
+          <li>Changes to shortcuts.</li>
+          <li>Fixed exiting full-screen mode in KDE.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2" date="2026-12-14">
       <description>
         <ul>

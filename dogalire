@@ -63,7 +63,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "0.2" + __package_type__
+__version__ = "0.3" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_ID = "io.github.kyuyrii.dogalire"
@@ -947,7 +947,7 @@ class Dogalire(QMainWindow):
                 "edit-clear",
                 QIcon.fromTheme("edit-clear-all"),
             ),
-            tr("CLEAR"),
+            tr("CLEAR_VISIBLE_LIST"),
             self,
         )
         self.clear_action.setEnabled(False)
@@ -970,7 +970,10 @@ class Dogalire(QMainWindow):
         self.playlist_widget.model().rowsMoved.connect(self._on_playlist_rows_moved)
         QShortcut(QKeySequence(Qt.Key.Key_Return), self.playlist_widget, self._play_selected_playlist_item, context=Qt.ShortcutContext.WidgetShortcut)
         QShortcut(QKeySequence(Qt.Key.Key_Enter), self.playlist_widget, self._play_selected_playlist_item, context=Qt.ShortcutContext.WidgetShortcut)
-        QShortcut(QKeySequence(Qt.Key.Key_Delete), self.playlist_widget, self._remove_selected_playlist_item, context=Qt.ShortcutContext.WidgetShortcut)
+        QShortcut(QKeySequence("Alt+Up"), self.playlist_dock, lambda: self.move_up_action.trigger() if self.move_up_action.isEnabled() else None, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("Alt+Down"), self.playlist_dock, lambda: self.move_down_action.trigger() if self.move_down_action.isEnabled() else None, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("Ctrl+R"), self.playlist_dock, self._remove_selected_playlist_item, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("Alt+Backspace"), self.playlist_dock, lambda: self.clear_action.trigger() if self.clear_action.isEnabled() else None, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         dock_layout.addWidget(self.playlist_widget)
 
         self.playlist_dock.setWidget(dock_content)
@@ -987,19 +990,22 @@ class Dogalire(QMainWindow):
         QShortcut(QKeySequence("Ctrl+O"), self, self.open_files_dialog)
         QShortcut(QKeySequence("Ctrl+I"), self, self.open_folder_dialog)
         if self.has_ytdlp:
-            QShortcut(QKeySequence("Ctrl+U"), self, self.open_url_dialog)
-        QShortcut(QKeySequence("Ctrl+S"), self, self._activate_playlist_search_shortcut)
-        QShortcut(QKeySequence("F1"), self, self.show_shortcuts)
+            QShortcut(QKeySequence("Ctrl+L"), self, self.open_url_dialog)
         QShortcut(QKeySequence("Space"), self, lambda: self.mpv.command_async("cycle", "pause"))
-        QShortcut(QKeySequence("Ctrl+F"), self, self._toggle_fullscreen)
-        QShortcut(QKeySequence("Ctrl+H"), self, self.toggle_ui)
         QShortcut(QKeySequence("Left"), self, lambda: self.mpv.command_async("seek", -5))
         QShortcut(QKeySequence("Right"), self, lambda: self.mpv.command_async("seek", 5))
+        QShortcut(QKeySequence("Ctrl+Down"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() - 5))
+        QShortcut(QKeySequence("Ctrl+Up"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() + 5))
+        QShortcut(QKeySequence("Ctrl+-"), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() - 0.1, 1)))
+        QShortcut(QKeySequence("Ctrl+="), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() + 0.1, 1)))
+        QShortcut(QKeySequence("Ctrl++"), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() + 0.1, 1)))
         QShortcut(QKeySequence("Ctrl+Left"), self, lambda: self.mpv.command_async("playlist-prev"))
         QShortcut(QKeySequence("Ctrl+Right"), self, lambda: self.mpv.command_async("playlist-next"))
-        QShortcut(QKeySequence("Up"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() + 5))
-        QShortcut(QKeySequence("Down"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() - 5))
+        QShortcut(QKeySequence("Ctrl+F"), self, self._toggle_fullscreen)
+        QShortcut(QKeySequence("Ctrl+H"), self, self.toggle_ui)
         QShortcut(QKeySequence("Ctrl+P"), self, self._toggle_playlist_dock)
+        QShortcut(QKeySequence("Ctrl+S"), self, self._activate_playlist_search_shortcut)
+        QShortcut(QKeySequence("F1"), self, self.show_shortcuts)
 
     def _setup_mpv_observers(self):
         self.sig_time_pos.connect(self._update_time_ui)
@@ -1400,14 +1406,16 @@ class Dogalire(QMainWindow):
     def _toggle_fullscreen(self):
         if self.isFullScreen():
             self._set_ui_visible(True)
+            state = self.windowState() & ~Qt.WindowState.WindowFullScreen
             if self._was_maximized_before_fs:
                 self._was_maximized_before_fs = False
-                self.showMaximized()
+                state |= Qt.WindowState.WindowMaximized
             else:
-                self.showNormal()
+                state &= ~Qt.WindowState.WindowMaximized
+            self.setWindowState(state)
         else:
             self._was_maximized_before_fs = self.isMaximized()
-            self.showFullScreen()
+            self.setWindowState(self.windowState() | Qt.WindowState.WindowFullScreen)
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -1431,7 +1439,7 @@ class Dogalire(QMainWindow):
                 self.mpv.command_async("seek", -5)
             return True
         if event.type() == QEvent.Type.KeyPress and obj is getattr(self, "playlist_search_bar", None):
-            if event.modifiers() == Qt.KeyboardModifier.ControlModifier and event.key() in (
+            if event.modifiers() == Qt.KeyboardModifier.NoModifier and event.key() in (
                 Qt.Key.Key_Up,
                 Qt.Key.Key_Down,
             ):
@@ -1440,9 +1448,6 @@ class Dogalire(QMainWindow):
                 return True
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 self._play_selected_playlist_item()
-                return True
-            if event.key() == Qt.Key.Key_Delete and self.playlist_search_bar.cursorPosition() == len(self.playlist_search_bar.text()):
-                self._remove_selected_playlist_item()
                 return True
         return super().eventFilter(obj, event)
 
@@ -1775,22 +1780,25 @@ class Dogalire(QMainWindow):
         shortcuts = [
             (tr("OPEN_FILES"), fmt_key("Ctrl+O")),
             (tr("OPEN_FOLDER"), fmt_key("Ctrl+I")),
-            (tr("OPEN_URL"), fmt_key("Ctrl+U")),
-            (f"{tr('PLAY')} / {tr('PAUSE')}", fmt_key("Space")),
+            (tr("OPEN_URL"), fmt_key("Ctrl+L")),
+            (f"{tr('PAUSE')} / {tr('PLAY')}", fmt_key("Space")),
+            (tr("SEEK_BACKWARD"), f"{fmt_key('Left')} / {tr('WHEEL_DOWN')}"),
+            (tr("SEEK_FORWARD"), f"{fmt_key('Right')} / {tr('WHEEL_UP')}"),
+            (tr("VOLUME_DOWN"), fmt_key("Ctrl+Down")),
+            (tr("VOLUME_UP"), fmt_key("Ctrl+Up")),
+            (tr("SUBTITLE_SIZE_DOWN"), fmt_key("Ctrl+-")),
+            (tr("SUBTITLE_SIZE_UP"), f"{fmt_key('Ctrl+=')} / {fmt_key('Ctrl++')}"),
+            (tr("PREVIOUS"), fmt_key("Ctrl+Left")),
+            (tr("NEXT"), fmt_key("Ctrl+Right")),
             (tr("FULLSCREEN"), f"{fmt_key('Ctrl+F')} / {tr('DOUBLE_CLICK')}"),
             (tr("TOGGLE_FULLSCREEN_UI"), f"{fmt_key('Ctrl+H')} / {tr('RIGHT_CLICK')}"),
             (tr("PLAYLIST"), fmt_key("Ctrl+P")),
-            (tr("SEARCH"), fmt_key("Ctrl+S")),
-            (tr("PLAYLIST_PREV_ITEM"), fmt_key("Ctrl+Up")),
-            (tr("PLAYLIST_NEXT_ITEM"), fmt_key("Ctrl+Down")),
             (tr("PLAY_SELECTED"), fmt_key("Return")),
-            (tr("REMOVE_SELECTED"), fmt_key("Delete")),
-            (tr("PREVIOUS"), fmt_key("Ctrl+Left")),
-            (tr("NEXT"), fmt_key("Ctrl+Right")),
-            (tr("SEEK_BACKWARD"), f"{fmt_key('Left')} / {tr('WHEEL_DOWN')}"),
-            (tr("SEEK_FORWARD"), f"{fmt_key('Right')} / {tr('WHEEL_UP')}"),
-            (tr("VOLUME_UP"), fmt_key("Up")),
-            (tr("VOLUME_DOWN"), fmt_key("Down")),
+            (tr("MOVE_UP"), fmt_key("Alt+Up")),
+            (tr("MOVE_DOWN"), fmt_key("Alt+Down")),
+            (tr("SEARCH"), fmt_key("Ctrl+S")),
+            (tr("REMOVE_SELECTED"), fmt_key("Ctrl+R")),
+            (tr("CLEAR_VISIBLE_LIST"), fmt_key("Alt+Backspace")),
             (tr("KEYBOARD_SHORTCUTS"), fmt_key("F1")),
         ]
 
