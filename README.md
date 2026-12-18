@@ -36,11 +36,11 @@ Dogalire translations are `.toml` files; they can be viewed and edited with comm
 To test the translations, add them to `$XDG_DATA_HOME/Dogalire/translation`.
 
 ## About dependencies and build
-Dogalire needs PySide6 and python-mpv.
+Dogalire needs PySide6, libmpv2 and python-mpv.
 
 On Ubuntu 26.04, the necessary packages are:
 ```
-make python3-pyside6.qtwidgets python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtnetwork python3-pyside6.qtdbus python3-pyside6.qtopenglwidgets python3-mpv
+make python3-pyside6.qtwidgets python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtnetwork python3-pyside6.qtdbus python3-pyside6.qtopenglwidgets libmpv2 python3-mpv
 ```
 
 The default `PREFIX=` is `$HOME/.local`
@@ -48,9 +48,3 @@ The default `PREFIX=` is `$HOME/.local`
 To install, use the `make` command.
 
 To uninstall, use `make uninstall`.
-
-## About yt-dlp
-
-yt-dlp is supported, but the options for it only appear if `yt-dlp` is found in `$PATH`.
-
-It is recommended to use the version of `yt-dlp` installed via pip, as the version available in the distribution repositories may be very outdated, preventing reproduction.

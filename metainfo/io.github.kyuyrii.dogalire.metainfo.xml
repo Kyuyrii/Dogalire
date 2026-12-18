@@ -32,6 +32,16 @@
     </p>
   </description>
   <releases>
+    <release version="1.0" date="2026-12-17">
+      <description>
+        <ul>
+          <li>Removed support for yt-dlp.</li>
+          <li>Fixed the removal of items from the playlist via keyboard shortcut.</li>
+          <li>Maximum volume is now 130.</li>
+          <li>Command-line arguments have been added; use --help to see them all.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4" date="2026-12-16">
       <description>
         <ul>
@@ -76,7 +86,7 @@
   </branding>
   <screenshots>
     <screenshot type="default">
-      <image width="1568" height="900">https://raw.githubusercontent.com/Kyuyrii/Dogalire/480cdcc8528eca24e01d0f7175ad14192b48ed0e/metainfo/dogalire_lubuntu.png</image>
+      <image width="1568" height="900">https://raw.githubusercontent.com/Kyuyrii/Dogalire/4569af2663b3071ad9cc4834f20e1deb30c0e261/metainfo/dogalire_lubuntu.png</image>
       <caption>Dogalire on Lubuntu</caption>
     </screenshot>
   </screenshots>

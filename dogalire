@@ -3,7 +3,6 @@
 
 import sys
 import os
-import shutil
 import locale
 import tomllib
 import json
@@ -29,9 +28,9 @@ try:
     from PySide6.QtWidgets import (
         QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
         QPushButton, QSpinBox, QDoubleSpinBox, QSlider, QLabel,
-        QFileDialog, QInputDialog, QStyle, QProxyStyle, QSizePolicy, QDockWidget,
+        QFileDialog, QStyle, QProxyStyle, QSizePolicy, QDockWidget,
         QListWidget, QAbstractItemView, QDialog, QGridLayout, QLineEdit,
-        QComboBox, QMessageBox, QCheckBox, QToolBar, QTreeWidget, QTreeWidgetItem,
+        QMessageBox, QCheckBox, QToolBar, QTreeWidget, QTreeWidgetItem,
         QSystemTrayIcon, QMenu
     )
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -39,7 +38,7 @@ try:
         Qt, Signal, QSize, QTimer, QTranslator, QLibraryInfo, QEvent, QLocale
     )
     from PySide6.QtGui import (
-        QIcon, QKeySequence, QShortcut, QOpenGLContext, QAction, QActionGroup, QOpenGLFunctions
+        QIcon, QKeySequence, QShortcut, QOpenGLContext, QAction, QActionGroup
     )
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtDBus import QDBusConnection, QDBusMessage
@@ -63,10 +62,27 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "0.4" + __package_type__
+__version__ = "1.0" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
+APP_NAME = "Dogalire"
 APP_ID = "io.github.kyuyrii.dogalire"
+
+if "--help" in sys.argv:
+    print(
+        f"Yo! Here are some ways to use Dogalire version {__version__}\n"
+        "Arguments:\n"
+        "  [FILE|FOLDER]...                      Open one or more files or folders.\n"
+        "  --play-pause                          Toggle play/pause.\n"
+        "  --previous                            Play the previous item.\n"
+        "  --next                                Play the next item.\n"
+        "  --toggle-window                       Show or hide the Dogalire window.\n"
+        "  --close-dogalire                      Close the running Dogalire instance.\n"
+        "  --help                                Show this help message.\n\n"
+        "Environment variables:\n"
+        "  DOGALIRE_MPV_LOG                      Set the value to '1' to enable MPV terminal logs."
+    )
+    sys.exit(0)
 
 # XDG directories
 xdg_config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
@@ -191,7 +207,6 @@ def create_default_settings() -> dict:
             "sub_scale": 1.0,
             "audio_lang": "",
             "sub_lang": "",
-            "ytdl_max_res": "auto",
             "scan_subfolders": False,
             "disable_hwdec": False,
         },
@@ -200,7 +215,6 @@ def create_default_settings() -> dict:
             "isMaximized": False,
             "playlist_visible": False,
             "playlist_width": 320,
-            "start_minimized": False,
         }
     }
 
@@ -249,10 +263,8 @@ def save_settings(data: dict) -> None:
 def format_time(seconds: float) -> str:
     if not seconds or seconds < 0:
         return "00:00:00"
-    secs = int(seconds)
-    h = secs // 3600
-    m = (secs % 3600) // 60
-    s = secs % 60
+    m, s = divmod(int(seconds), 60)
+    h, m = divmod(m, 60)
     return f"{h:02d}:{m:02d}:{s:02d}"
 
 
@@ -322,7 +334,7 @@ class MpvOpenGLWidget(QOpenGLWidget):
         if self.mpv_gl is None:
             return
         if not self.has_video:
-            gl = QOpenGLFunctions(QOpenGLContext.currentContext())
+            gl = QOpenGLContext.currentContext().functions()
             gl.glClearColor(0.0, 0.0, 0.0, 1.0)
             gl.glClear(0x00004000)
             return
@@ -371,18 +383,13 @@ class ColumnMenuStyle(QProxyStyle):
         return super().styleHint(hint, option, widget, returnData)
 
 
-def build_ytdl_format(max_res: str) -> str:
-    if max_res and max_res != "auto" and max_res.isdigit():
-        return f"bestvideo[height<=?{max_res}][protocol!*=m3u8]+bestaudio[protocol!*=m3u8]/bestvideo[height<=?{max_res}]+bestaudio/best[height<=?{max_res}]/best"
-    return "bestvideo[protocol!*=m3u8]+bestaudio[protocol!*=m3u8]/bestvideo+bestaudio/best"
-
 class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle(tr("DOGALIRE_SETTINGS"))
         self.setMinimumWidth(400)
 
-        self.settings = load_settings()
+        self.settings = parent.settings if (parent and hasattr(parent, "settings")) else load_settings()
 
         layout = QGridLayout(self)
 
@@ -402,52 +409,20 @@ class SettingsDialog(QDialog):
         layout.addWidget(sub_lang_label, 1, 0)
         layout.addWidget(self.sub_lang_input, 1, 1)
 
-        row = 2
-        self.res_combo = None
-        has_ytdlp = getattr(parent, "has_ytdlp", False)
-
-        if has_ytdlp:
-            # yt-dlp Max Resolution
-            res_label = QLabel(tr("YTDLP_MAX_RES"))
-            self.res_combo = QComboBox()
-            res_options = [
-                (tr("AUTO"), "auto"),
-                ("240p", "240"),
-                ("360p", "360"),
-                ("480p", "480"),
-                ("720p", "720"),
-                ("1080p", "1080"),
-                ("1440p", "1440"),
-                ("2160p", "2160"),
-                ("2880p", "2880"),
-                ("4320p", "4320"),
-            ]
-            for label, val in res_options:
-                self.res_combo.addItem(label, val)
-
-            saved_res = str(self.settings["player"].get("ytdl_max_res", "auto"))
-            idx = self.res_combo.findData(saved_res)
-            self.res_combo.setCurrentIndex(idx if idx >= 0 else 0)
-            layout.addWidget(res_label, row, 0)
-            layout.addWidget(self.res_combo, row, 1)
-            row += 1
-
         # Scan subfolders
         self.scan_subfolders_checkbox = QCheckBox(tr("SCAN_SUBFOLDERS"))
         self.scan_subfolders_checkbox.setChecked(self.settings["player"].get("scan_subfolders", False))
-        layout.addWidget(self.scan_subfolders_checkbox, row, 0, 1, 2)
-        row += 1
+        layout.addWidget(self.scan_subfolders_checkbox, 2, 0, 1, 2)
 
         # Disable hardware decoding
         self.disable_hwdec_checkbox = QCheckBox(tr("DISABLE_HWDEC"))
         self.disable_hwdec_checkbox.setChecked(self.settings["player"].get("disable_hwdec", False))
-        layout.addWidget(self.disable_hwdec_checkbox, row, 0, 1, 2)
-        row += 1
+        layout.addWidget(self.disable_hwdec_checkbox, 3, 0, 1, 2)
 
         # Save button
         save_action = QPushButton(tr("SAVE_BUTTON"))
         save_action.clicked.connect(self.save_and_close)
-        layout.addWidget(save_action, row, 1, alignment=Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(save_action, 4, 1, alignment=Qt.AlignmentFlag.AlignRight)
 
         self.setLayout(layout)
 
@@ -459,17 +434,11 @@ class SettingsDialog(QDialog):
     def save_and_close(self):
         audio_lang = self.audio_lang_input.text().strip()
         sub_lang = self.sub_lang_input.text().strip()
-        max_res = (
-            self.res_combo.currentData()
-            if self.res_combo is not None
-            else self.settings["player"].get("ytdl_max_res", "auto")
-        )
         scan_subfolders = self.scan_subfolders_checkbox.isChecked()
         disable_hwdec = self.disable_hwdec_checkbox.isChecked()
 
         self.settings["player"]["audio_lang"] = audio_lang
         self.settings["player"]["sub_lang"] = sub_lang
-        self.settings["player"]["ytdl_max_res"] = max_res
         self.settings["player"]["scan_subfolders"] = scan_subfolders
         self.settings["player"]["disable_hwdec"] = disable_hwdec
 
@@ -479,12 +448,10 @@ class SettingsDialog(QDialog):
         if parent and hasattr(parent, "mpv"):
             parent.settings["player"]["audio_lang"] = audio_lang
             parent.settings["player"]["sub_lang"] = sub_lang
-            parent.settings["player"]["ytdl_max_res"] = max_res
             parent.settings["player"]["scan_subfolders"] = scan_subfolders
             parent.settings["player"]["disable_hwdec"] = disable_hwdec
             parent.mpv.alang = audio_lang
             parent.mpv.slang = sub_lang
-            parent.mpv.ytdl_format = build_ytdl_format(max_res)
             parent.mpv.directory_mode = "auto" if scan_subfolders else "ignore"
             parent.mpv.hwdec = "no" if disable_hwdec else "auto-copy-safe"
 
@@ -507,7 +474,7 @@ class Dogalire(QMainWindow):
         super().__init__()
         self.settings = load_settings()
 
-        self.setWindowTitle(tr("APP_NAME"))
+        self.setWindowTitle(APP_NAME)
         self.setMinimumSize(390, 260)
         self.setAcceptDrops(True)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
@@ -537,7 +504,21 @@ class Dogalire(QMainWindow):
             if not icon.isNull():
                 self.setWindowIcon(icon)
 
-        self.has_ytdlp = shutil.which("yt-dlp") is not None
+        mpv_log_enabled = os.environ.get("DOGALIRE_MPV_LOG") == "1"
+        self._last_loaded_item = ("", "")
+
+        def _mpv_log_handler(loglevel: str, component: str, message: str):
+            if mpv_log_enabled:
+                sys.stdout.write(f"[{component}] {message}")
+                sys.stdout.flush()
+
+            if loglevel in ("error", "fatal") and component in ("cplayer", "open_dir", "stream", "demux"):
+                clean_msg = message.strip()
+                if clean_msg:
+                    title, path_str = self._last_loaded_item
+                    label = f"'{title}' ({path_str})" if title and title != path_str else (f"({path_str})" if path_str else "")
+                    target = f" {label}" if label else ""
+                    print(f"[Dogalire]: Failed to play{target}: {clean_msg}", flush=True)
 
         # Initialize MPV instance for libmpv OpenGL rendering
         self.mpv = mpv.MPV(
@@ -550,14 +531,14 @@ class Dogalire(QMainWindow):
             watch_later_directory=str(mpv_watch_later_dir),
             audio_display="external-first",
             directory_mode="auto" if self.settings["player"].get("scan_subfolders", False) else "ignore",
-            ytdl=self.has_ytdlp,
-            ytdl_format=build_ytdl_format(self.settings["player"].get("ytdl_max_res", "auto")),
+            ytdl=False,
             alang=self.settings["player"].get("audio_lang", ""),
             slang=self.settings["player"].get("sub_lang", ""),
             sub_auto="fuzzy",
             audio_file_auto="fuzzy",
             volume=self.settings["player"].get("volume", 100),
             sub_scale=self.settings["player"].get("sub_scale", 1.0),
+            log_handler=_mpv_log_handler,
         )
 
         self._is_seeking = False
@@ -570,6 +551,10 @@ class Dogalire(QMainWindow):
         self._last_notified_title = ""
         self.inhibit_cookie = None
         self.bus = None
+        self._stop_inhibit_timer = QTimer(self)
+        self._stop_inhibit_timer.setSingleShot(True)
+        self._stop_inhibit_timer.setInterval(10000)
+        self._stop_inhibit_timer.timeout.connect(self._stop_inhibit)
 
         self._setup_menubar()
         self._setup_ui()
@@ -581,9 +566,7 @@ class Dogalire(QMainWindow):
         # Populate initial empty track menus
         self._rebuild_track_menus([])
 
-        if self.settings["window"].get("start_minimized", False) and self.tray_icon.isSystemTrayAvailable():
-            self.hide()
-        elif self.settings["window"].get("isMaximized", False):
+        if self.settings["window"].get("isMaximized", False):
             self.showMaximized()
         else:
             self.show()
@@ -601,11 +584,6 @@ class Dogalire(QMainWindow):
         open_folder_action = QAction(tr("OPEN_FOLDER"), self)
         open_folder_action.triggered.connect(self.open_folder_dialog)
         file_menu.addAction(open_folder_action)
-
-        if self.has_ytdlp:
-            open_url_action = QAction(tr("OPEN_URL"), self)
-            open_url_action.triggered.connect(self.open_url_dialog)
-            file_menu.addAction(open_url_action)
 
         # Track menu
         track_menu = menubar.addMenu(tr("TRACK"))
@@ -746,7 +724,12 @@ class Dogalire(QMainWindow):
             self,
         )
         self.play_action.setEnabled(False)
-        self.play_action.triggered.connect(lambda: self.mpv.command_async("cycle", "pause"))
+        self.play_action.triggered.connect(
+            lambda: (
+                self._show_osd(tr("PLAY") if self._is_paused else tr("PAUSE")),
+                self.mpv.command_async("cycle", "pause"),
+            )
+        )
         self.toolbar.addAction(self.play_action)
 
         # Subtitle scale selector
@@ -776,9 +759,9 @@ class Dogalire(QMainWindow):
         self.toolbar.addWidget(vol_icon_label)
 
         self.vol_spin = QSpinBox()
-        self.vol_spin.setRange(0, 100)
+        self.vol_spin.setRange(0, 130)
         self.vol_spin.setSingleStep(5)
-        self.vol_spin.setValue(self.settings["player"].get("volume", 100))
+        self.vol_spin.setValue(self.settings["player"].get("volume", 130))
         self.vol_spin.valueChanged.connect(self._on_volume_changed)
         self.vol_spin.lineEdit().setReadOnly(True)
         self.vol_spin.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -969,11 +952,9 @@ class Dogalire(QMainWindow):
     def _setup_shortcuts(self):
         QShortcut(QKeySequence("Ctrl+O"), self, self.open_files_dialog)
         QShortcut(QKeySequence("Ctrl+I"), self, self.open_folder_dialog)
-        if self.has_ytdlp:
-            QShortcut(QKeySequence("Ctrl+L"), self, self.open_url_dialog)
-        QShortcut(QKeySequence("Space"), self, lambda: self.mpv.command_async("cycle", "pause"))
-        QShortcut(QKeySequence("Left"), self, lambda: self.mpv.command_async("seek", -5))
-        QShortcut(QKeySequence("Right"), self, lambda: self.mpv.command_async("seek", 5))
+        QShortcut(QKeySequence("Space"), self, lambda: self.play_action.trigger() if self.play_action.isEnabled() else None)
+        QShortcut(QKeySequence("Left"), self, lambda: self._seek_relative(-5))
+        QShortcut(QKeySequence("Right"), self, lambda: self._seek_relative(5))
         QShortcut(QKeySequence("Ctrl+Down"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() - 5))
         QShortcut(QKeySequence("Ctrl+Up"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() + 5))
         QShortcut(QKeySequence("Ctrl+-"), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() - 0.1, 1)))
@@ -1026,19 +1007,11 @@ class Dogalire(QMainWindow):
         def on_path(_name, path):
             if path:
                 path_str = str(path)
-                if path_str.startswith(("http://", "https://")):
-                    title = (getattr(self.mpv, "media_title", "") or "").strip()
-                    self.sig_title_changed.emit(title or path_str)
-                else:
-                    self.sig_title_changed.emit(os.path.basename(path_str) or path_str)
+                name = os.path.basename(path_str) or path_str
+                self._last_loaded_item = (name, path_str)
+                self.sig_title_changed.emit(name)
             else:
                 self.sig_title_changed.emit("")
-
-        @self.mpv.property_observer("media-title")
-        def on_media_title(_name, media_title):
-            path_str = str(getattr(self.mpv, "path", "") or "")
-            if path_str.startswith(("http://", "https://")) and media_title:
-                self.sig_title_changed.emit(str(media_title).strip())
 
         @self.mpv.property_observer("playlist")
         def on_playlist(_name, playlist):
@@ -1080,13 +1053,6 @@ class Dogalire(QMainWindow):
         if folder_path:
             self._open_paths([folder_path])
 
-    def open_url_dialog(self):
-        text, ok = QInputDialog.getMultiLineText(self, tr("OPEN_URL"), tr("ENTER_URLS"))
-        if ok and text.strip():
-            urls = [line.strip() for line in text.splitlines() if line.strip()]
-            if urls:
-                self._open_paths(urls)
-
     def _open_paths(self, paths: list[str]):
         if not paths:
             return
@@ -1096,6 +1062,7 @@ class Dogalire(QMainWindow):
             self.mpv.pause = False
 
         for path in paths:
+            self._last_loaded_item = (os.path.basename(path) or path, path)
             self.mpv.loadfile(path, "append-play")
 
     def add_external_video_dialog(self):
@@ -1147,7 +1114,8 @@ class Dogalire(QMainWindow):
 
     def _update_window_title(self, filename: str):
         if filename:
-            self.setWindowTitle(f"{tr('APP_NAME')} — {filename}")
+            self.setWindowTitle(f"{APP_NAME} — {filename}")
+            self._show_osd(filename, 2000)
             if (
                 filename != self._last_notified_title
                 and (not self.isVisible() or self.isMinimized())
@@ -1156,12 +1124,12 @@ class Dogalire(QMainWindow):
             ):
                 self._last_notified_title = filename
                 self.tray_icon.showMessage(
-                    tr("APP_NAME"),
+                    APP_NAME,
                     filename,
                     self.windowIcon(),
                 )
         else:
-            self.setWindowTitle(tr("APP_NAME"))
+            self.setWindowTitle(APP_NAME)
             self._last_notified_title = ""
 
     def _update_pause_ui(self, paused: bool):
@@ -1259,7 +1227,7 @@ class Dogalire(QMainWindow):
         add_video_action.triggered.connect(self.add_external_video_dialog)
         self.video_submenu.addAction(add_video_action)
 
-        none_video_action = QAction(tr("DISABLE"), self.video_submenu)
+        none_video_action = QAction(tr("NONE"), self.video_submenu)
         none_video_action.setCheckable(True)
         none_video_action.triggered.connect(partial(self._select_video_track, 0))
         self.video_action_group.addAction(none_video_action)
@@ -1273,7 +1241,7 @@ class Dogalire(QMainWindow):
         add_audio_action.triggered.connect(self.add_external_audio_dialog)
         self.audio_submenu.addAction(add_audio_action)
 
-        none_audio_action = QAction(tr("DISABLE"), self.audio_submenu)
+        none_audio_action = QAction(tr("NONE"), self.audio_submenu)
         none_audio_action.setCheckable(True)
         none_audio_action.triggered.connect(partial(self._select_audio_track, 0))
         self.audio_action_group.addAction(none_audio_action)
@@ -1287,7 +1255,7 @@ class Dogalire(QMainWindow):
         add_sub_action.triggered.connect(self.add_external_subtitle_dialog)
         self.sub_submenu.addAction(add_sub_action)
 
-        none_sub_action = QAction(tr("DISABLE"), self.sub_submenu)
+        none_sub_action = QAction(tr("NONE"), self.sub_submenu)
         none_sub_action.setCheckable(True)
         none_sub_action.triggered.connect(partial(self._select_sub_track, 0))
         self.sub_action_group.addAction(none_sub_action)
@@ -1359,12 +1327,14 @@ class Dogalire(QMainWindow):
         scale = round(value, 2)
         self.mpv.sub_scale = scale
         self.settings["player"]["sub_scale"] = scale
-        QTimer.singleShot(0, self.sub_scale_spin.lineEdit().deselect)
+        self.sub_scale_spin.lineEdit().deselect()
+        self._show_osd(f"{tr('SUBTITLE_SIZE')}: {scale:.1f}")
 
     def _on_volume_changed(self, value: int):
         self.mpv.volume = value
         self.settings["player"]["volume"] = value
-        QTimer.singleShot(0, self.vol_spin.lineEdit().deselect)
+        self.vol_spin.lineEdit().deselect()
+        self._show_osd(f"{tr('VOLUME')}: {value}")
 
     def _set_ui_visible(self, visible: bool):
         self.menuBar().setVisible(visible)
@@ -1376,7 +1346,19 @@ class Dogalire(QMainWindow):
         else:
             self._playlist_was_visible = self.playlist_dock.isVisible()
             self.playlist_dock.hide()
+            self.setFocus()
             self.gl_widget.setCursor(Qt.CursorShape.BlankCursor)
+
+    def _show_osd(self, text: str, duration_ms: int = 1500):
+        if self.isFullScreen() and not self.controls_dock.isVisible():
+            self.mpv.show_text(text, duration_ms)
+
+    def _seek_relative(self, seconds: int):
+        self.mpv.command_async("seek", seconds)
+        if self.isFullScreen() and not self.controls_dock.isVisible() and self._duration > 0:
+            curr = float(getattr(self.mpv, "time_pos", 0.0) or 0.0)
+            target = max(0.0, min(self._duration, curr + seconds))
+            self._show_osd(f"{format_time(target)} / {format_time(self._duration)}")
 
     def toggle_ui(self):
         if not self.isFullScreen():
@@ -1443,6 +1425,8 @@ class Dogalire(QMainWindow):
             self.playlist_widget.setFocus()
             if self.playlist_widget.count() > 0 and self.playlist_widget.currentRow() < 0:
                 self.playlist_widget.setCurrentRow(0)
+        else:
+            self.setFocus()
 
     def _toggle_playlist_search(self, checked: bool):
         self.playlist_search_bar.setVisible(checked)
@@ -1537,6 +1521,7 @@ class Dogalire(QMainWindow):
     def _rebuild_playlist_widget(self, playlist: list):
         scrollbar = self.playlist_widget.verticalScrollBar()
         scroll_pos = scrollbar.value()
+        prev_row = self.playlist_widget.currentRow()
         prev_item = self.playlist_widget.currentItem()
         prev_filename = (
             prev_item.data(Qt.ItemDataRole.UserRole)
@@ -1557,9 +1542,7 @@ class Dogalire(QMainWindow):
         restored_row = -1
         for idx, item in enumerate(playlist):
             filename = item.get("filename", "")
-            title = (item.get("title") or "").strip()
-            is_url = filename.startswith(("http://", "https://"))
-            display_name = (title if is_url else "") or os.path.basename(filename) or filename
+            display_name = os.path.basename(filename) or filename
             is_current = bool(item.get("current", False))
 
             self.playlist_widget.addItem(display_name)
@@ -1579,6 +1562,10 @@ class Dogalire(QMainWindow):
 
         if restored_row >= 0:
             self.playlist_widget.setCurrentRow(restored_row)
+        elif 0 <= prev_row < self.playlist_widget.count():
+            self.playlist_widget.setCurrentRow(prev_row)
+        elif self.playlist_widget.count() > 0 and prev_row >= self.playlist_widget.count():
+            self.playlist_widget.setCurrentRow(self.playlist_widget.count() - 1)
         elif current_playing_row >= 0:
             self.playlist_widget.setCurrentRow(current_playing_row)
 
@@ -1626,6 +1613,11 @@ class Dogalire(QMainWindow):
             row = self.playlist_widget.row(item)
             self.playlist_widget.takeItem(row)
             if mpv_idx is not None and mpv_idx >= 0:
+                for idx in range(self.playlist_widget.count()):
+                    other = self.playlist_widget.item(idx)
+                    other_idx = other.data(Qt.ItemDataRole.UserRole + 1)
+                    if other_idx is not None and other_idx > mpv_idx:
+                        other.setData(Qt.ItemDataRole.UserRole + 1, other_idx - 1)
                 self.mpv.command_async("playlist-remove", mpv_idx)
 
     def _move_playlist_item_up(self):
@@ -1693,13 +1685,8 @@ class Dogalire(QMainWindow):
                 f.write("#EXTM3U\n")
                 for item in playlist:
                     filename = item.get("filename", "")
-                    if not filename:
-                        continue
-                    title = (item.get("title") or "").strip()
-                    if title and filename.startswith(("http://", "https://")):
-                        clean_title = title.replace("\n", " ").replace("\r", " ")
-                        f.write(f"#EXTINF:-1,{clean_title}\n")
-                    f.write(f"{filename}\n")
+                    if filename:
+                        f.write(f"{filename}\n")
         except Exception as e:
             print(f"[Dogalire]: Failed to save playlist: {e}")
 
@@ -1717,18 +1704,15 @@ class Dogalire(QMainWindow):
         dialog.exec()
 
     def clear_watch_later(self):
-        msg = QMessageBox(self)
-        msg.setIcon(QMessageBox.Icon.Question)
-        msg.setWindowTitle(tr("APP_NAME"))
-        msg.setText(tr("CLEAR_PROGRESS_PROMPT"))
-        yes_btn = msg.addButton(QMessageBox.StandardButton.Yes)
-        no_btn = msg.addButton(QMessageBox.StandardButton.No)
-        cancel_btn = msg.addButton(QMessageBox.StandardButton.Cancel)
-        cancel_btn.hide()
-        msg.setDefaultButton(no_btn)
-        msg.exec()
+        reply = QMessageBox.question(
+            self,
+            APP_NAME,
+            tr("CLEAR_PROGRESS_PROMPT"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
 
-        if msg.clickedButton() != yes_btn:
+        if reply != QMessageBox.StandardButton.Yes:
             return
 
         if mpv_watch_later_dir.exists():
@@ -1760,7 +1744,6 @@ class Dogalire(QMainWindow):
         shortcuts = [
             (tr("OPEN_FILES"), fmt_key("Ctrl+O")),
             (tr("OPEN_FOLDER"), fmt_key("Ctrl+I")),
-            (tr("OPEN_URL"), fmt_key("Ctrl+L")),
             (f"{tr('PAUSE')} / {tr('PLAY')}", fmt_key("Space")),
             (tr("SEEK_BACKWARD"), f"{fmt_key('Left')} / {tr('WHEEL_DOWN')}"),
             (tr("SEEK_FORWARD"), f"{fmt_key('Right')} / {tr('WHEEL_UP')}"),
@@ -1783,8 +1766,6 @@ class Dogalire(QMainWindow):
         ]
 
         for action_name, keys in shortcuts:
-            if action_name == tr("OPEN_URL") and not self.has_ytdlp:
-                continue
             QTreeWidgetItem(tree, [action_name, keys])
 
         tree.header().setStretchLastSection(False)
@@ -1823,14 +1804,15 @@ class Dogalire(QMainWindow):
             and not self.isMinimized()
         )
         if should_inhibit:
+            self._stop_inhibit_timer.stop()
             self._start_inhibit()
-        else:
-            self._stop_inhibit()
+        elif self.inhibit_cookie is not None and not self._stop_inhibit_timer.isActive():
+            self._stop_inhibit_timer.start()
 
     def _start_inhibit(self):
         if self.inhibit_cookie is not None:
             return
-        reason = self.windowTitle() or tr("APP_NAME")
+        reason = self._last_loaded_item[0] or APP_NAME
         if os.environ.get("container") == "flatpak":
             try:
                 self.bus = open_dbus_connection(bus="SESSION")
@@ -1869,7 +1851,7 @@ class Dogalire(QMainWindow):
                     "org.freedesktop.ScreenSaver",
                     "Inhibit",
                 )
-                msg.setArguments([tr("APP_NAME"), reason])
+                msg.setArguments([APP_NAME, reason])
                 reply = bus.call(msg)
                 if reply.type() == QDBusMessage.MessageType.ReplyMessage and reply.arguments():
                     self.inhibit_cookie = int(reply.arguments()[0])
@@ -1883,6 +1865,7 @@ class Dogalire(QMainWindow):
                 self.inhibit_cookie = None
 
     def _stop_inhibit(self):
+        self._stop_inhibit_timer.stop()
         if self.inhibit_cookie is not None:
             if os.environ.get("container") == "flatpak":
                 cookie_str = str(self.inhibit_cookie)
@@ -1904,12 +1887,25 @@ class Dogalire(QMainWindow):
                 else:
                     print(f"[Dogalire]: Invalid inhibit cookie (not a valid object path): {cookie_str}")
             elif isinstance(self.inhibit_cookie, int):
-                QDBusConnection.disconnectFromBus("dogalire_inhibit")
+                try:
+                    bus = QDBusConnection("dogalire_inhibit")
+                    if bus.isConnected():
+                        msg = QDBusMessage.createMethodCall(
+                            "org.freedesktop.ScreenSaver",
+                            "/org/freedesktop/ScreenSaver",
+                            "org.freedesktop.ScreenSaver",
+                            "UnInhibit",
+                        )
+                        msg.setArguments([self.inhibit_cookie])
+                        bus.call(msg)
+                except Exception as e:
+                    print(f"[Dogalire]: Failed to uninhibit idle via ScreenSaver: {e}")
+                finally:
+                    QDBusConnection.disconnectFromBus("dogalire_inhibit")
             self.inhibit_cookie = None
 
     def closeEvent(self, event):
         self._stop_inhibit()
-        self.settings["window"]["start_minimized"] = not self.isVisible()
         if self.isVisible():
             self.settings["window"]["windowSize"] = [self.width(), self.height()]
             self.settings["window"]["isMaximized"] = self.isMaximized()
@@ -1931,7 +1927,6 @@ class Dogalire(QMainWindow):
         self.tray_icon.hide()
         event.accept()
 
-
 if __name__ == "__main__":
     settings = load_settings()
 
@@ -1939,16 +1934,21 @@ if __name__ == "__main__":
     # QApplication resets process locale; force LC_NUMERIC back to "C"
     locale.setlocale(locale.LC_NUMERIC, "C")
     app.setDesktopFileName(APP_ID)
+    app.setApplicationName(APP_NAME)
 
     translator = QTranslator()
     translations_path = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
     if translator.load(QLocale(LANG), "qt", "_", translations_path):
         app.installTranslator(translator)
 
+    cli_flags = ("--play-pause", "--previous", "--next", "--toggle-window", "--close-dogalire")
+    cli_command = next((flag for flag in cli_flags if flag in sys.argv[1:]), None)
+
     # Paths passed via CLI arguments
     file_args = [
         os.path.abspath(arg) if os.path.exists(arg) else arg
         for arg in sys.argv[1:]
+        if arg not in cli_flags
     ]
 
     def send_to_running_instance(message: str) -> bool:
@@ -1973,18 +1973,43 @@ if __name__ == "__main__":
                 socket.disconnectFromServer()
                 if response == "alive":
                     return True
+            socket.disconnectFromServer()
         QLocalServer.removeServer(APP_ID)
         return False
 
     # Single-instance check
     if is_instance_alive():
-        if file_args:
+        if cli_command:
+            send_to_running_instance(cli_command)
+        elif file_args:
             send_to_running_instance(json.dumps(file_args))
         else:
             send_to_running_instance("--raise")
         sys.exit(0)
 
+    if cli_command and cli_command != "--toggle-window":
+        sys.exit(0)
+
     window = Dogalire()
+
+    def run_cli_command(cmd: str):
+        if cmd == "--toggle-window":
+            window.toggle_window()
+        elif cmd == "--close-dogalire":
+            window.quit_app()
+        elif cmd == "--play-pause" and window.play_action.isEnabled():
+            status_text = tr("PLAY") if window._is_paused else tr("PAUSE")
+            window.play_action.trigger()
+            if (
+                (not window.isVisible() or window.isMinimized())
+                and hasattr(window, "tray_icon")
+                and window.tray_icon.supportsMessages()
+            ):
+                window.tray_icon.showMessage(APP_NAME, status_text, window.windowIcon())
+        elif cmd == "--previous" and window.prev_action.isEnabled():
+            window.prev_action.trigger()
+        elif cmd == "--next" and window.next_action.isEnabled():
+            window.next_action.trigger()
 
     def handle_new_connection():
         socket = window.server.nextPendingConnection()
@@ -2000,6 +2025,8 @@ if __name__ == "__main__":
             window.show()
             window.raise_()
             window.activateWindow()
+        elif data in cli_flags:
+            run_cli_command(data)
         elif data:
             try:
                 paths = json.loads(data)
