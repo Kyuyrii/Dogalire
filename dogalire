@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "1.1" + __package_type__
+__version__ = "1.2" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -525,7 +525,9 @@ class Dogalire(QMainWindow):
             alang=self.settings["player"].get("audio_lang", ""),
             slang=self.settings["player"].get("sub_lang", ""),
             sub_auto="fuzzy",
+            sub_file_paths="Dogalire/subtitle:Dogalire",
             audio_file_auto="fuzzy",
+            audio_file_paths="Dogalire/audio:Dogalire",
             volume=self.settings["player"].get("volume", 100),
             sub_scale=self.settings["player"].get("sub_scale", 1.0),
             log_handler=_mpv_log_handler,
@@ -737,6 +739,7 @@ class Dogalire(QMainWindow):
         self.sub_scale_spin.setValue(self.settings["player"].get("sub_scale", 1.0))
         self.sub_scale_spin.valueChanged.connect(self._on_sub_scale_changed)
         self.sub_scale_spin.lineEdit().setReadOnly(True)
+        self.sub_scale_spin.lineEdit().setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.sub_scale_spin.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.toolbar.addWidget(self.sub_scale_spin)
 
@@ -754,6 +757,7 @@ class Dogalire(QMainWindow):
         self.vol_spin.setValue(self.settings["player"].get("volume", 100))
         self.vol_spin.valueChanged.connect(self._on_volume_changed)
         self.vol_spin.lineEdit().setReadOnly(True)
+        self.vol_spin.lineEdit().setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.vol_spin.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.toolbar.addWidget(self.vol_spin)
 
@@ -1320,13 +1324,13 @@ class Dogalire(QMainWindow):
         scale = round(value, 2)
         self.mpv.sub_scale = scale
         self.settings["player"]["sub_scale"] = scale
-        self.sub_scale_spin.lineEdit().deselect()
+        QTimer.singleShot(0, self.sub_scale_spin.lineEdit().deselect)
         self._show_osd(f"{tr('SUBTITLE_SIZE')}: {scale:.1f}")
 
     def _on_volume_changed(self, value: int):
         self.mpv.volume = value
         self.settings["player"]["volume"] = value
-        self.vol_spin.lineEdit().deselect()
+        QTimer.singleShot(0, self.vol_spin.lineEdit().deselect)
         self._show_osd(f"{tr('VOLUME')}: {value}")
 
     def _set_ui_visible(self, visible: bool):
@@ -1725,10 +1729,8 @@ class Dogalire(QMainWindow):
         tree.setColumnCount(2)
         tree.setHeaderLabels([tr("ACTION"), tr("SHORTCUT")])
         tree.setRootIsDecorated(False)
-        tree.setAlternatingRowColors(True)
         tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        tree.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        tree.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
 
         def fmt_key(seq: str) -> str:
             return QKeySequence(seq).toString(QKeySequence.SequenceFormat.NativeText)

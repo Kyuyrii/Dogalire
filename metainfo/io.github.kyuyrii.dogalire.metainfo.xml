@@ -32,6 +32,15 @@
     </p>
   </description>
   <releases>
+    <release version="1.2" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Added a search for subtitle tracks in the folders Dogalire/subtitle and Dogalire.</li>
+          <li>Added a search for audio tracks in the folders Dogalire/audio and Dogalire.</li>
+          <li>Fixed an issue where the text within the subtitle size and audio volume spinboxes was being selected.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1" date="2026-12-20">
       <description>
         <ul>

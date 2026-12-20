@@ -30,6 +30,14 @@ When a file is selected, the app only gains access to the file itself; subtitle 
 
 It is recommended to use the `Open folder` function or grant direct access permissions to Dogalire.
 
+## About external tracks
+Subtitle and audio files are loaded automatically if their names are similar to the filename and they are located in the same folder.
+
+For a file named `opening.mkv`, the app will load files such as `opening.ass` and `opening.mka`, as well as files containing a language code, such as `opening.pt.ass` and `opening.pt.mka`.
+
+The app also searches for subtitles in the `Dogalire/subtitle` and `Dogalire` subfolders.
+Similarly, it searches for audio files in the `Dogalire/audio` and `Dogalire` subfolders.
+
 ## About translations
 Dogalire translations are `.toml` files; they can be viewed and edited with common text editors.
 
