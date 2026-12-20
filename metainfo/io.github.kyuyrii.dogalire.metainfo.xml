@@ -32,6 +32,15 @@
     </p>
   </description>
   <releases>
+    <release version="1.3" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Added a function to create a relative playlist.</li>
+          <li>When we start a playlist, the item that begins playback will be selected.</li>
+          <li>Changed the location where Dogalire icons are searched for, in order to avoid issues when the Snap version is also installed.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2" date="2026-12-20">
       <description>
         <ul>
