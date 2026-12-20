@@ -23,7 +23,6 @@ except (ImportError, OSError) as e:
     print(f"[Dogalire]: Failed to load python-mpv: {e}")
     sys.exit(1)
 
-
 try:
     from PySide6.QtWidgets import (
         QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -62,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "1.0" + __package_type__
+__version__ = "1.1" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -218,7 +217,6 @@ def create_default_settings() -> dict:
         }
     }
 
-
 def load_settings() -> dict:
     # Loads settings from TOML.
     defaults = create_default_settings()
@@ -253,12 +251,10 @@ def load_settings() -> dict:
 
     return data
 
-
 def save_settings(data: dict) -> None:
     dogalire_config_dir.mkdir(parents=True, exist_ok=True)
     with open(dogalire_settings_file, "w", encoding="utf-8") as f:
         dump_toml(data, f)
-
 
 def format_time(seconds: float) -> str:
     if not seconds or seconds < 0:
@@ -266,7 +262,6 @@ def format_time(seconds: float) -> str:
     m, s = divmod(int(seconds), 60)
     h, m = divmod(m, 60)
     return f"{h:02d}:{m:02d}:{s:02d}"
-
 
 VIDEO_EXTS = (
     ".mp4", ".m4v", ".mkv", ".webm", ".avi", ".divx", ".mov", ".qt",
@@ -291,7 +286,6 @@ SUB_EXTS = (
 
 MEDIA_EXTS = tuple(dict.fromkeys(VIDEO_EXTS + AUDIO_EXTS))
 
-
 def _build_filter(label: str, exts: tuple) -> str:
     patterns = " ".join(f"*{ext}" for ext in exts)
     return f"{label} ({patterns});;{tr('ALL_FILES')} (*)"
@@ -299,13 +293,11 @@ def _build_filter(label: str, exts: tuple) -> str:
 def _build_playlist_save_filter() -> str:
     return f"{tr('PLAYLIST_FILES')} (*.m3u8);;{tr('ALL_FILES')} (*)"
 
-
 def _get_proc_address(_ctx, name: bytes):
     gl_ctx = QOpenGLContext.currentContext()
     if gl_ctx is None:
         return 0
     return gl_ctx.getProcAddress(name)
-
 
 class MpvOpenGLWidget(QOpenGLWidget):
     # OpenGL widget that renders libmpv frames directly.
@@ -368,13 +360,11 @@ class MpvOpenGLWidget(QOpenGLWidget):
                 win.toggle_ui()
         super().mousePressEvent(event)
 
-
 class AbsoluteSliderStyle(QProxyStyle):
     def styleHint(self, hint, option=None, widget=None, returnData=None):
         if hint == QStyle.StyleHint.SH_Slider_AbsoluteSetButtons:
             return Qt.MouseButton.LeftButton.value
         return super().styleHint(hint, option, widget, returnData)
-
 
 class ColumnMenuStyle(QProxyStyle):
     def styleHint(self, hint, option=None, widget=None, returnData=None):
@@ -382,8 +372,13 @@ class ColumnMenuStyle(QProxyStyle):
             return 0
         return super().styleHint(hint, option, widget, returnData)
 
+class IgnoreEnterDialog(QDialog):
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            return
+        super().keyPressEvent(event)
 
-class SettingsDialog(QDialog):
+class SettingsDialog(IgnoreEnterDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle(tr("DOGALIRE_SETTINGS"))
@@ -425,11 +420,6 @@ class SettingsDialog(QDialog):
         layout.addWidget(save_action, 4, 1, alignment=Qt.AlignmentFlag.AlignRight)
 
         self.setLayout(layout)
-
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            return
-        super().keyPressEvent(event)
 
     def save_and_close(self):
         audio_lang = self.audio_lang_input.text().strip()
@@ -761,7 +751,7 @@ class Dogalire(QMainWindow):
         self.vol_spin = QSpinBox()
         self.vol_spin.setRange(0, 130)
         self.vol_spin.setSingleStep(5)
-        self.vol_spin.setValue(self.settings["player"].get("volume", 130))
+        self.vol_spin.setValue(self.settings["player"].get("volume", 100))
         self.vol_spin.valueChanged.connect(self._on_volume_changed)
         self.vol_spin.lineEdit().setReadOnly(True)
         self.vol_spin.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1116,6 +1106,9 @@ class Dogalire(QMainWindow):
         if filename:
             self.setWindowTitle(f"{APP_NAME} — {filename}")
             self._show_osd(filename, 2000)
+            if self.inhibit_cookie is not None and getattr(self, "_inhibit_reason", "") != filename:
+                self._stop_inhibit()
+                self._sync_inhibit()
             if (
                 filename != self._last_notified_title
                 and (not self.isVisible() or self.isMinimized())
@@ -1671,7 +1664,7 @@ class Dogalire(QMainWindow):
         file_path, _ = QFileDialog.getSaveFileName(
             self,
             tr("SAVE_PLAYLIST"),
-            os.path.join(self._get_dialog_start_dir(), "playlist.m3u8"),
+            str(Path(self._get_dialog_start_dir()) / "playlist.m3u8"),
             _build_playlist_save_filter(),
         )
         if not file_path:
@@ -1682,7 +1675,6 @@ class Dogalire(QMainWindow):
 
         try:
             with open(file_path, "w", encoding="utf-8") as f:
-                f.write("#EXTM3U\n")
                 for item in playlist:
                     filename = item.get("filename", "")
                     if filename:
@@ -1813,6 +1805,7 @@ class Dogalire(QMainWindow):
         if self.inhibit_cookie is not None:
             return
         reason = self._last_loaded_item[0] or APP_NAME
+        self._inhibit_reason = reason
         if os.environ.get("container") == "flatpak":
             try:
                 self.bus = open_dbus_connection(bus="SESSION")
@@ -1842,6 +1835,7 @@ class Dogalire(QMainWindow):
                 self.inhibit_cookie = None
         else:
             try:
+                QDBusConnection.disconnectFromBus("dogalire_inhibit")
                 bus = QDBusConnection.connectToBus(
                     QDBusConnection.BusType.SessionBus, "dogalire_inhibit"
                 )
@@ -1882,7 +1876,10 @@ class Dogalire(QMainWindow):
                         print(f"[Dogalire]: Failed to close inhibit request: {e}")
                     finally:
                         if getattr(self, "bus", None):
-                            self.bus.close()
+                            try:
+                                self.bus.close()
+                            except Exception:
+                                pass
                             self.bus = None
                 else:
                     print(f"[Dogalire]: Invalid inhibit cookie (not a valid object path): {cookie_str}")
@@ -1933,8 +1930,8 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     # QApplication resets process locale; force LC_NUMERIC back to "C"
     locale.setlocale(locale.LC_NUMERIC, "C")
-    app.setDesktopFileName(APP_ID)
     app.setApplicationName(APP_NAME)
+    app.setDesktopFileName(APP_ID)
 
     translator = QTranslator()
     translations_path = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
@@ -2048,4 +2045,8 @@ if __name__ == "__main__":
         QTimer.singleShot(100, partial(window._open_paths, file_args))
 
     exit_code = app.exec()
+    try:
+        window.mpv.terminate()
+    except Exception:
+        pass
     os._exit(exit_code)
