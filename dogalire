@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "1.3" + __package_type__
+__version__ = "1.4" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -879,6 +879,7 @@ class Dogalire(QMainWindow):
             tr("FULLSCREEN"),
             self,
         )
+        self.fs_action.setCheckable(True)
         self.fs_action.triggered.connect(self._toggle_fullscreen)
         self.toolbar.addAction(self.fs_action)
 
@@ -1458,6 +1459,7 @@ class Dogalire(QMainWindow):
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == event.Type.WindowStateChange:
+            self.fs_action.setChecked(self.isFullScreen())
             self._sync_inhibit()
 
     def hideEvent(self, event):
@@ -1595,6 +1597,7 @@ class Dogalire(QMainWindow):
                 self.playlist_widget.scrollToItem(current)
 
     def _rebuild_playlist_widget(self, playlist: list):
+        self._is_removing_playlist_item = False
         scrollbar = self.playlist_widget.verticalScrollBar()
         scroll_pos = scrollbar.value()
         prev_row = self.playlist_widget.currentRow()
@@ -1671,11 +1674,14 @@ class Dogalire(QMainWindow):
         self.playlist_widget.setAutoScroll(True)
         self._filter_playlist(self.playlist_search_bar.text())
         if playing_changed and (prev_row < 0 or prev_row == prev_playing_row):
-            curr_item = self.playlist_widget.currentItem()
-            if curr_item and not curr_item.isHidden():
-                QTimer.singleShot(0, partial(self.playlist_widget.scrollToItem, curr_item))
+            QTimer.singleShot(0, self._scroll_to_current_playlist_item)
         else:
             QTimer.singleShot(0, partial(scrollbar.setValue, scroll_pos))
+
+    def _scroll_to_current_playlist_item(self):
+        curr_item = self.playlist_widget.currentItem()
+        if curr_item and not curr_item.isHidden():
+            self.playlist_widget.scrollToItem(curr_item)
 
     def _on_playlist_item_activated(self, item):
         mpv_idx = item.data(Qt.ItemDataRole.UserRole + 1)
@@ -1694,17 +1700,13 @@ class Dogalire(QMainWindow):
             self.mpv.command("playlist-move", start, row)
 
     def _remove_selected_playlist_item(self):
+        if getattr(self, "_is_removing_playlist_item", False):
+            return
         item = self.playlist_widget.currentItem()
         if item and not item.isHidden():
             mpv_idx = item.data(Qt.ItemDataRole.UserRole + 1)
-            row = self.playlist_widget.row(item)
-            self.playlist_widget.takeItem(row)
             if mpv_idx is not None and mpv_idx >= 0:
-                for idx in range(self.playlist_widget.count()):
-                    other = self.playlist_widget.item(idx)
-                    other_idx = other.data(Qt.ItemDataRole.UserRole + 1)
-                    if other_idx is not None and other_idx > mpv_idx:
-                        other.setData(Qt.ItemDataRole.UserRole + 1, other_idx - 1)
+                self._is_removing_playlist_item = True
                 self.mpv.command_async("playlist-remove", mpv_idx)
 
     def _move_playlist_item_up(self):
