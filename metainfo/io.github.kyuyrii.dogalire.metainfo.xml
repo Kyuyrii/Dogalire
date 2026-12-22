@@ -32,6 +32,13 @@
     </p>
   </description>
   <releases>
+    <release version="1.5" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Changed drag-and-drop behavior: items dropped into the playlist are added to the playlist, while items dropped onto the video are added as a track.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4" date="2026-12-21">
       <description>
         <ul>

@@ -38,6 +38,13 @@ For a file named `opening.mkv`, the app will load files such as `opening.ass` an
 The app also searches for subtitles in the `Dogalire/subtitle` and `Dogalire` subfolders.
 Similarly, it searches for audio files in the `Dogalire/audio` and `Dogalire` subfolders.
 
+## About drag and drop
+When the playlist is empty, dropping media files and/or folders will add them to it.
+
+When the playlist is not empty, dropping media files and/or folders into it will add them to the playlist, whereas dropping them onto the video area will add them as tracks.
+
+Playlist files are always added to the Dogalire playlist.
+
 ## About translations
 Dogalire translations are `.toml` files; they can be viewed and edited with common text editors.
 

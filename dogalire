@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "1.4" + __package_type__
+__version__ = "1.5" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -277,7 +277,7 @@ AUDIO_EXTS = (
     ".wav", ".wave", ".aiff", ".aif", ".aifc", ".au", ".snd", ".aac", ".m4a",
     ".m4b", ".ac3", ".eac3", ".dts", ".dtshd", ".wma", ".ra", ".ram", ".rmj",
     ".mpc", ".mp+", ".mpp", ".ape", ".wv", ".tta", ".shn", ".amr", ".awb",
-    ".mka", ".weba", ".m3u", ".m3u8", ".pls", ".cue", ".sdp", ".smil", ".smi"
+    ".mka", ".weba"
 )
 
 SUB_EXTS = (
@@ -285,7 +285,11 @@ SUB_EXTS = (
     ".smi", ".sami", ".rt", ".txt", ".sbv", ".mpl", ".pjs", ".jss"
 )
 
-MEDIA_EXTS = tuple(dict.fromkeys(VIDEO_EXTS + AUDIO_EXTS))
+PLAYLIST_EXTS = (
+    ".m3u", ".m3u8", ".pls", ".cue", ".sdp", ".smil"
+)
+
+MEDIA_EXTS = tuple(dict.fromkeys(VIDEO_EXTS + AUDIO_EXTS + PLAYLIST_EXTS))
 
 def _build_filter(label: str, exts: tuple) -> str:
     patterns = " ".join(f"*{ext}" for ext in exts)
@@ -549,9 +553,7 @@ class Dogalire(QMainWindow):
     sig_tracks_changed = Signal(list)
     sig_title_changed = Signal(str)
     sig_playlist_changed = Signal(list)
-
-    SUB_EXTS = SUB_EXTS
-    AUDIO_EXTS = AUDIO_EXTS
+    sig_stream_retry = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -611,6 +613,20 @@ class Dogalire(QMainWindow):
             sub_scale=self.settings["player"].get("sub_scale", 1.0),
             log_handler=_mpv_log_handler,
         )
+
+        self._retried_stream_path = ""
+        self.sig_stream_retry.connect(self._retry_without_broken_watch_later)
+
+        @self.mpv.event_callback("end-file")
+        def on_end_file(event):
+            end_event = event.data
+            reason = getattr(end_event, "reason", None)
+            error = getattr(end_event, "error", 0)
+            if reason == mpv.MpvEventEndFile.ERROR and error < 0:
+                _, path_str = self._last_loaded_item
+                if path_str and os.path.exists(path_str) and self._retried_stream_path != path_str:
+                    self._retried_stream_path = path_str
+                    self.sig_stream_retry.emit(path_str)
 
         self._is_seeking = False
         self._was_playing_before_seek = False
@@ -1081,6 +1097,8 @@ class Dogalire(QMainWindow):
         def on_path(_name, path):
             if path:
                 path_str = str(path)
+                if path_str != self._retried_stream_path:
+                    self._retried_stream_path = ""
                 name = os.path.basename(path_str) or path_str
                 self._last_loaded_item = (name, path_str)
                 self.sig_title_changed.emit(name)
@@ -1170,18 +1188,59 @@ class Dogalire(QMainWindow):
         urls = event.mimeData().urls()
         if not urls:
             return
-        media_paths = []
-        for url in urls:
-            path = url.toLocalFile() if url.isLocalFile() else url.toString()
-            lower_path = path.lower()
-            if lower_path.endswith(self.SUB_EXTS):
-                self.mpv.sub_add(path)
-            elif lower_path.endswith(self.AUDIO_EXTS) and media_paths:
-                self.mpv.audio_add(path)
-            else:
-                media_paths.append(path)
-        if media_paths:
-            self._open_paths(media_paths)
+
+        paths = [
+            url.toLocalFile() if url.isLocalFile() else url.toString()
+            for url in urls
+        ]
+        paths = [p for p in paths if p]
+        if not paths:
+            return
+
+        drop_pos = event.position().toPoint()
+        dropped_on_playlist = (
+            self.playlist_dock.isVisible()
+            and self.playlist_dock.geometry().contains(drop_pos)
+        )
+
+        if dropped_on_playlist or self._is_idle:
+            media_paths = [
+                path for path in paths
+                if os.path.isdir(path) or path.lower().endswith(MEDIA_EXTS)
+            ]
+            if media_paths:
+                self._open_paths(media_paths)
+        else:
+            scan_sub = bool(self.settings["player"].get("scan_subfolders", False))
+            playlist_paths = []
+            single_file_drop = len(paths) == 1 and not os.path.isdir(paths[0])
+
+            def _add_track_file(file_path: str, is_from_folder: bool = False):
+                lower_file = file_path.lower()
+                if lower_file.endswith(PLAYLIST_EXTS):
+                    if not is_from_folder:
+                        playlist_paths.append(file_path)
+                    return
+                flag = "select" if (single_file_drop and not is_from_folder) else "auto"
+                if lower_file.endswith(SUB_EXTS):
+                    self.mpv.sub_add(file_path, flag)
+                elif lower_file.endswith(AUDIO_EXTS):
+                    self.mpv.audio_add(file_path, flag)
+                elif lower_file.endswith(VIDEO_EXTS):
+                    self.mpv.video_add(file_path, flag)
+
+            for path in paths:
+                if os.path.isdir(path):
+                    target = Path(path)
+                    iterator = target.rglob("*") if scan_sub else target.iterdir()
+                    for f in sorted((p for p in iterator if p.is_file()), key=lambda p: str(p).lower()):
+                        _add_track_file(str(f), is_from_folder=True)
+                else:
+                    _add_track_file(path)
+
+            if playlist_paths:
+                self._open_paths(playlist_paths)
+
         event.acceptProposedAction()
 
     # --- UI & Track Menu Updates ---
@@ -2017,6 +2076,11 @@ class Dogalire(QMainWindow):
         self.gl_widget.cleanup()
         self.tray_icon.hide()
         event.accept()
+
+    def _retry_without_broken_watch_later(self, path_str: str):
+        self.mpv.vid = "auto"
+        self.mpv.aid = "auto"
+        self.mpv.command("loadfile", path_str, "replace", -1, "resume-playback=no,vid=auto,aid=auto")
 
 if __name__ == "__main__":
     settings = load_settings()
