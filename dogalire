@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "1.5" + __package_type__
+__version__ = "1.6" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -72,12 +72,12 @@ if "--help" in sys.argv:
         f"Yo! Here are some ways to use Dogalire version {__version__}\n"
         "Arguments:\n"
         "  [FILE|FOLDER]...                      Open one or more files or folders.\n"
-        "  --create-relative-playlist            Create a relative playlist.m3u8 from files or folders.\n"
         "  --play-pause                          Toggle play/pause.\n"
         "  --previous                            Play the previous item.\n"
         "  --next                                Play the next item.\n"
         "  --toggle-window                       Show or hide the Dogalire window.\n"
         "  --close-dogalire                      Close the running Dogalire instance.\n"
+        "  --create-relative-playlist            Create a relative playlist.m3u8 from files or folders.\n"
         "  --help                                Show this help message.\n\n"
         "Environment variables:\n"
         "  DOGALIRE_MPV_LOG                      Set the value to '1' to enable MPV terminal logs."
@@ -602,6 +602,7 @@ class Dogalire(QMainWindow):
             watch_later_directory=str(mpv_watch_later_dir),
             audio_display="external-first",
             directory_mode="auto" if self.settings["player"].get("scan_subfolders", False) else "ignore",
+            directory_filter_types="video,audio,playlist",
             ytdl=False,
             alang=self.settings["player"].get("audio_lang", ""),
             slang=self.settings["player"].get("sub_lang", ""),
@@ -1247,14 +1248,14 @@ class Dogalire(QMainWindow):
 
     def _update_window_title(self, filename: str):
         if filename:
-            self.setWindowTitle(f"{APP_NAME} — {filename}")
+            self.setWindowTitle(filename)
             self._show_osd(filename, 2000)
             if self.inhibit_cookie is not None and getattr(self, "_inhibit_reason", "") != filename:
                 self._stop_inhibit()
                 self._sync_inhibit()
             if (
                 filename != self._last_notified_title
-                and (not self.isVisible() or self.isMinimized())
+                and not self.isVisible()
                 and hasattr(self, "tray_icon")
                 and self.tray_icon.supportsMessages()
             ):
@@ -1263,6 +1264,7 @@ class Dogalire(QMainWindow):
                     APP_NAME,
                     tr("NOW_PLAYING", filename=filename),
                     self.windowIcon(),
+                    3000,
                 )
         else:
             self.setWindowTitle(APP_NAME)
@@ -1809,6 +1811,10 @@ class Dogalire(QMainWindow):
         self.move_down_action.setEnabled(False)
         self.prev_action.setEnabled(False)
         self.next_action.setEnabled(False)
+        try:
+            self.mpv.command("write-watch-later-config")
+        except Exception:
+            pass
         self.mpv.command("stop")
 
     def _save_playlist(self):
@@ -2127,7 +2133,7 @@ if __name__ == "__main__":
                 icon = get_app_icon()
                 tray = QSystemTrayIcon(icon)
                 tray.show()
-                tray.showMessage(APP_NAME, body, icon)
+                tray.showMessage(APP_NAME, body, icon, 3000)
                 QTimer.singleShot(100, app.quit)
                 app.exec()
                 tray.hide()
@@ -2184,11 +2190,11 @@ if __name__ == "__main__":
             status_text = tr("PLAY") if window._is_paused else tr("PAUSE")
             window.play_action.trigger()
             if (
-                (not window.isVisible() or window.isMinimized())
+                not window.isVisible()
                 and hasattr(window, "tray_icon")
                 and window.tray_icon.supportsMessages()
             ):
-                window.tray_icon.showMessage(APP_NAME, status_text, window.windowIcon())
+                window.tray_icon.showMessage(APP_NAME, status_text, window.windowIcon(), 1000)
         elif cmd == "--previous" and window.prev_action.isEnabled():
             window.prev_action.trigger()
         elif cmd == "--next" and window.next_action.isEnabled():

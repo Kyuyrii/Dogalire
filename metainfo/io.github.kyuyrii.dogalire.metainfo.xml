@@ -32,6 +32,16 @@
     </p>
   </description>
   <releases>
+    <release version="1.6" date="2026-12-23">
+      <description>
+        <ul>
+          <li>Images are no longer added when the open folder function is used.</li>
+          <li>Notifications now disappear more quickly.</li>
+          <li>The title bar will no longer display the app name when the playlist is not empty.</li>
+          <li>Progress is now saved when clearing the playlist.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.5" date="2026-12-21">
       <description>
         <ul>
