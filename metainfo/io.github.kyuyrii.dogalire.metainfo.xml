@@ -32,6 +32,13 @@
     </p>
   </description>
   <releases>
+    <release version="1.7" date="2026-12-24">
+      <description>
+        <ul>
+          <li>Fixed an issue where the playlist was opening in hidden-interface mode.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.6" date="2026-12-23">
       <description>
         <ul>
