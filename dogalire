@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "1.7" + __package_type__
+__version__ = "1.8" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -1155,8 +1155,9 @@ class Dogalire(QMainWindow):
             self.mpv.pause = False
 
         for path in paths:
-            self._last_loaded_item = (os.path.basename(path) or path, path)
-            self.mpv.loadfile(path, "append-play")
+            resolved_path = os.path.realpath(path) if os.path.exists(path) else path
+            self._last_loaded_item = (os.path.basename(resolved_path) or resolved_path, resolved_path)
+            self.mpv.loadfile(resolved_path, "append-play")
 
     def add_external_video_dialog(self):
         file_path, _ = QFileDialog.getOpenFileName(

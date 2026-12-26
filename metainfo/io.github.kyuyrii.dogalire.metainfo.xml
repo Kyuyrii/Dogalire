@@ -32,6 +32,13 @@
     </p>
   </description>
   <releases>
+    <release version="1.8" date="2026-12-26">
+      <description>
+        <ul>
+          <li>Fixed the opening of files that are symlinks.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.7" date="2026-12-24">
       <description>
         <ul>
