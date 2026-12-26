@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "1.8" + __package_type__
+__version__ = "2.0" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -260,7 +260,7 @@ def save_settings(data: dict) -> None:
 def format_time(seconds: float) -> str:
     if not seconds or seconds < 0:
         return "00:00:00"
-    m, s = divmod(int(seconds), 60)
+    m, s = divmod(round(seconds), 60)
     h, m = divmod(m, 60)
     return f"{h:02d}:{m:02d}:{s:02d}"
 
@@ -789,7 +789,6 @@ class Dogalire(QMainWindow):
         self.seek_slider.setStyle(AbsoluteSliderStyle(self.seek_slider.style()))
         self.seek_slider.installEventFilter(self)
         self.seek_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.seek_slider.setRange(0, 1000)
         self.seek_slider.setEnabled(False)
         self.seek_slider.sliderPressed.connect(self._on_seek_start)
         self.seek_slider.sliderReleased.connect(self._on_seek_end)
@@ -1284,15 +1283,20 @@ class Dogalire(QMainWindow):
             self.play_action.setToolTip(tr("PAUSE"))
 
     def _update_duration_ui(self, duration: float):
-        self._duration = duration
-        self.duration_label.setText(format_time(duration))
+        self._duration = round(duration)
+        self.duration_label.setText(format_time(self._duration))
+        self.seek_slider.blockSignals(True)
+        self.seek_slider.setRange(0, max(1, self._duration))
+        self.seek_slider.blockSignals(False)
 
     def _update_time_ui(self, pos: float):
-        self.time_label.setText(format_time(pos))
-        if not self._is_seeking and self._duration > 0:
-            slider_val = int((pos / self._duration) * 1000)
+        if self._is_seeking:
+            return
+        curr = round(pos)
+        self.time_label.setText(format_time(curr))
+        if self._duration > 0:
             self.seek_slider.blockSignals(True)
-            self.seek_slider.setValue(slider_val)
+            self.seek_slider.setValue(curr)
             self.seek_slider.blockSignals(False)
 
     def _on_idle_changed(self, is_idle: bool):
@@ -1317,23 +1321,29 @@ class Dogalire(QMainWindow):
             self.gl_widget.update()
         self._sync_inhibit()
 
+    def _apply_slider_click_seek(self):
+        if self._is_seeking and self._duration > 0:
+            target = self.seek_slider.value()
+            self.time_label.setText(format_time(target))
+            self.mpv.command_async("seek", target, "absolute+exact")
+
     def _on_seek_start(self):
         self._is_seeking = True
         self._was_playing_before_seek = not bool(self.mpv.pause)
         if self._was_playing_before_seek:
             self.mpv.command_async("set", "pause", "yes")
+        QTimer.singleShot(0, self._apply_slider_click_seek)
 
     def _on_seek_moved(self, value: int):
         if self._duration > 0:
-            target = (value / 1000.0) * self._duration
-            self.time_label.setText(format_time(target))
-            # Seek immediately while dragging (keyframes makes scrubbing fast and smooth)
-            self.mpv.command_async("seek", target, "absolute+keyframes")
+            self.time_label.setText(format_time(value))
+            self.mpv.command_async("seek", value, "absolute+exact")
 
     def _on_seek_end(self):
         if self._duration > 0:
-            target = (self.seek_slider.value() / 1000.0) * self._duration
-            self.mpv.command_async("seek", target, "absolute")
+            target = self.seek_slider.value()
+            self.time_label.setText(format_time(target))
+            self.mpv.command_async("seek", target, "absolute+exact")
         self._is_seeking = False
         if self._was_playing_before_seek:
             self.mpv.command_async("set", "pause", "no")
@@ -1493,10 +1503,12 @@ class Dogalire(QMainWindow):
             self.mpv.show_text(text, duration_ms)
 
     def _seek_relative(self, seconds: int):
-        self.mpv.command_async("seek", seconds)
-        if self.isFullScreen() and not self.controls_dock.isVisible() and self._duration > 0:
-            curr = float(getattr(self.mpv, "time_pos", 0.0) or 0.0)
-            target = max(0.0, min(self._duration, curr + seconds))
+        if self._duration <= 0:
+            return
+        curr = float(getattr(self.mpv, "time_pos", 0.0) or 0.0)
+        target = max(0.0, min(float(self._duration), curr + seconds))
+        self.mpv.command_async("seek", seconds, "relative+exact")
+        if self.isFullScreen() and not self.controls_dock.isVisible():
             self._show_osd(f"{format_time(target)} / {format_time(self._duration)}")
 
     def toggle_ui(self):
@@ -1536,9 +1548,9 @@ class Dogalire(QMainWindow):
         if event.type() == QEvent.Type.Wheel and obj is self.seek_slider and self.seek_slider.isEnabled():
             delta = event.angleDelta().y()
             if delta > 0:
-                self.mpv.command_async("seek", 5)
+                self._seek_relative(5)
             elif delta < 0:
-                self.mpv.command_async("seek", -5)
+                self._seek_relative(-5)
             return True
         if event.type() == QEvent.Type.KeyPress and obj is getattr(self, "playlist_search_bar", None):
             if event.modifiers() == Qt.KeyboardModifier.NoModifier and event.key() in (

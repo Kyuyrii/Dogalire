@@ -32,6 +32,13 @@
     </p>
   </description>
   <releases>
+    <release version="2.0" date="2026-12-26">
+      <description>
+        <ul>
+          <li>Navigating through the video and the displayed frames is now more precise.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.8" date="2026-12-26">
       <description>
         <ul>
