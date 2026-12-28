@@ -28,10 +28,17 @@
   </categories>
   <description>
     <p>
-      A simple video player that uses libmpv. Made with PySide6 and QtWidgets.
+      A simple video player in Qt that uses libmpv.
     </p>
   </description>
   <releases>
+    <release version="2.0" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Navigating through the video and the displayed frames is now more precise.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.8" date="2026-12-26">
       <description>
         <ul>

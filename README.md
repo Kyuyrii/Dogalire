@@ -19,7 +19,7 @@
 </p>
 
 ## What is Dogalire?
-A simple video player that uses libmpv.
+A simple video player in Qt that uses libmpv.
 
 It's built with PySide6, uses only QtWidgets to integrate well with LXQt, and consequently with KDE.
 
