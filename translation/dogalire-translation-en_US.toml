@@ -8,7 +8,6 @@ Version: {__version__}<br>
 License: <a href='https://www.gnu.org/licenses/gpl-3.0.html'>GPLv3</a><br>
 Created by: {__creator__}<br>
 Code origin: <a href='https://github.com/Kyuyrii/Dogalire'>Dogalire Repository</a>"""
-ACTION = "Action"
 ADD_EXTERNAL_FILE = "Add external file"
 ALL_FILES = "All Files"
 AUDIO = "Audio"
@@ -56,7 +55,6 @@ SCAN_SUBFOLDERS = "Scan subfolders"
 SEARCH = "Search"
 SEEK_BACKWARD = "Seek backward (5s)"
 SEEK_FORWARD = "Seek forward (5s)"
-SHORTCUT = "Shortcut"
 SHUFFLE = "Shuffle"
 SUB_FILES = "Subtitle files"
 SUBTITLE = "Subtitle"

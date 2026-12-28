@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "2.0" + __package_type__
+__version__ = "2.1" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -636,6 +636,7 @@ class Dogalire(QMainWindow):
         self._is_idle = True
         self._is_paused = True
         self._duration = 0.0
+        self._should_scroll_to_playing = False
         self._last_notified_title = ""
         self.inhibit_cookie = None
         self.bus = None
@@ -863,7 +864,9 @@ class Dogalire(QMainWindow):
             self,
         )
         self.prev_action.setEnabled(False)
-        self.prev_action.triggered.connect(lambda: self.mpv.command_async("playlist-prev"))
+        self.prev_action.triggered.connect(
+            lambda: (setattr(self, "_should_scroll_to_playing", True), self.mpv.command_async("playlist-prev"))
+        )
         self.toolbar.addAction(self.prev_action)
 
         self.next_action = QAction(
@@ -872,7 +875,9 @@ class Dogalire(QMainWindow):
             self,
         )
         self.next_action.setEnabled(False)
-        self.next_action.triggered.connect(lambda: self.mpv.command_async("playlist-next"))
+        self.next_action.triggered.connect(
+            lambda: (setattr(self, "_should_scroll_to_playing", True), self.mpv.command_async("playlist-next"))
+        )
         self.toolbar.addAction(self.next_action)
 
         # Playlist toggle action
@@ -1050,8 +1055,8 @@ class Dogalire(QMainWindow):
         QShortcut(QKeySequence("Ctrl+-"), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() - 0.1, 1)))
         QShortcut(QKeySequence("Ctrl+="), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() + 0.1, 1)))
         QShortcut(QKeySequence("Ctrl++"), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() + 0.1, 1)))
-        QShortcut(QKeySequence("Ctrl+Left"), self, lambda: self.mpv.command_async("playlist-prev"))
-        QShortcut(QKeySequence("Ctrl+Right"), self, lambda: self.mpv.command_async("playlist-next"))
+        QShortcut(QKeySequence("Ctrl+Left"), self, lambda: self.prev_action.trigger() if self.prev_action.isEnabled() else None)
+        QShortcut(QKeySequence("Ctrl+Right"), self, lambda: self.next_action.trigger() if self.next_action.isEnabled() else None)
         QShortcut(QKeySequence("Ctrl+F"), self, self._toggle_fullscreen)
         QShortcut(QKeySequence("Ctrl+H"), self, self.toggle_ui)
         QShortcut(QKeySequence("Ctrl+P"), self, self._toggle_playlist_dock)
@@ -1150,6 +1155,7 @@ class Dogalire(QMainWindow):
             return
 
         if self.playlist_widget.count() == 0:
+            self._should_scroll_to_playing = True
             self.shuffle_action.setChecked(False)
             self.mpv.pause = False
 
@@ -1685,11 +1691,48 @@ class Dogalire(QMainWindow):
         )
         prev_playing_row = getattr(self, "_last_playing_row", -1)
 
+        playing_icon = QIcon.fromTheme("media-playback-start")
+        new_filenames = [item.get("filename", "") for item in playlist]
+        existing_by_idx = {}
+        if self.playlist_widget.count() == len(new_filenames):
+            for row in range(self.playlist_widget.count()):
+                it = self.playlist_widget.item(row)
+                mpv_idx = it.data(Qt.ItemDataRole.UserRole + 1)
+                if mpv_idx is not None:
+                    existing_by_idx[mpv_idx] = it
+
+        same_items = (
+            len(existing_by_idx) == len(new_filenames)
+            and all(
+                idx in existing_by_idx and existing_by_idx[idx].data(Qt.ItemDataRole.UserRole) == fn
+                for idx, fn in enumerate(new_filenames)
+            )
+        )
+
+        if same_items:
+            current_playing_row = -1
+            for idx, item in enumerate(playlist):
+                is_current = bool(item.get("current", False))
+                list_item = existing_by_idx[idx]
+                list_item.setIcon(playing_icon if is_current else QIcon())
+                if is_current:
+                    current_playing_row = idx
+
+            playing_changed = current_playing_row >= 0 and current_playing_row != prev_playing_row
+            self._last_playing_row = current_playing_row
+            follow_playing = playing_changed and self._should_scroll_to_playing
+            if follow_playing:
+                QTimer.singleShot(250, lambda: setattr(self, "_should_scroll_to_playing", False))
+                target_item = existing_by_idx.get(current_playing_row)
+                if target_item is not None:
+                    self.playlist_widget.setCurrentItem(target_item)
+                    if not target_item.isHidden():
+                        self.playlist_widget.scrollToItem(target_item)
+            return
+
         self.playlist_widget.setAutoScroll(False)
         self.playlist_widget.blockSignals(True)
         self.playlist_widget.clear()
-
-        playing_icon = QIcon.fromTheme("media-playback-start")
 
         current_playing_row = -1
         restored_row = -1
@@ -1709,14 +1752,14 @@ class Dogalire(QMainWindow):
             if is_current:
                 current_playing_row = idx
                 list_item.setIcon(playing_icon)
-                font = list_item.font()
-                font.setBold(True)
-                list_item.setFont(font)
 
         playing_changed = current_playing_row >= 0 and current_playing_row != prev_playing_row
         self._last_playing_row = current_playing_row
+        follow_playing = playing_changed and self._should_scroll_to_playing
+        if follow_playing:
+            QTimer.singleShot(250, lambda: setattr(self, "_should_scroll_to_playing", False))
 
-        if playing_changed and (prev_row < 0 or prev_row == prev_playing_row):
+        if follow_playing:
             self.playlist_widget.setCurrentRow(current_playing_row)
         elif restored_row >= 0:
             self.playlist_widget.setCurrentRow(restored_row)
@@ -1746,7 +1789,7 @@ class Dogalire(QMainWindow):
         self.playlist_widget.blockSignals(False)
         self.playlist_widget.setAutoScroll(True)
         self._filter_playlist(self.playlist_search_bar.text())
-        if playing_changed and (prev_row < 0 or prev_row == prev_playing_row):
+        if follow_playing:
             QTimer.singleShot(0, self._scroll_to_current_playlist_item)
         else:
             QTimer.singleShot(0, partial(scrollbar.setValue, scroll_pos))
@@ -1891,64 +1934,106 @@ class Dogalire(QMainWindow):
     def show_shortcuts(self):
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("KEYBOARD_SHORTCUTS"))
+        dialog.resize(440, 440)
 
         layout = QVBoxLayout(dialog)
 
+        search_bar = QLineEdit()
+        search_bar.setPlaceholderText(tr("SEARCH"))
+        search_bar.setClearButtonEnabled(True)
+        layout.addWidget(search_bar)
+
         tree = QTreeWidget()
-        tree.setColumnCount(2)
-        tree.setHeaderLabels([tr("ACTION"), tr("SHORTCUT")])
-        tree.setRootIsDecorated(False)
+        tree.setColumnCount(1)
+        tree.setHeaderHidden(True)
+        tree.setRootIsDecorated(True)
         tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
 
         def fmt_key(seq: str) -> str:
             return QKeySequence(seq).toString(QKeySequence.SequenceFormat.NativeText)
 
-        shortcuts = [
-            (tr("OPEN_FILES"), fmt_key("Ctrl+O")),
-            (tr("OPEN_FOLDER"), fmt_key("Ctrl+I")),
-            (f"{tr('PAUSE')} / {tr('PLAY')}", fmt_key("Space")),
-            (tr("SEEK_BACKWARD"), f"{fmt_key('Left')} / {tr('WHEEL_DOWN')}"),
-            (tr("SEEK_FORWARD"), f"{fmt_key('Right')} / {tr('WHEEL_UP')}"),
-            (tr("VOLUME_DOWN"), fmt_key("Ctrl+Down")),
-            (tr("VOLUME_UP"), fmt_key("Ctrl+Up")),
-            (tr("SUBTITLE_SIZE_DOWN"), fmt_key("Ctrl+-")),
-            (tr("SUBTITLE_SIZE_UP"), f"{fmt_key('Ctrl+=')} / {fmt_key('Ctrl++')}"),
-            (tr("PREVIOUS"), fmt_key("Ctrl+Left")),
-            (tr("NEXT"), fmt_key("Ctrl+Right")),
-            (tr("FULLSCREEN"), f"{fmt_key('Ctrl+F')} / {tr('DOUBLE_CLICK')}"),
-            (tr("TOGGLE_FULLSCREEN_UI"), f"{fmt_key('Ctrl+H')} / {tr('RIGHT_CLICK')}"),
-            (tr("PLAYLIST"), fmt_key("Ctrl+P")),
+        playlist_shortcuts = [
             (tr("PLAY_SELECTED"), fmt_key("Return")),
             (tr("MOVE_UP"), fmt_key("Alt+Up")),
             (tr("MOVE_DOWN"), fmt_key("Alt+Down")),
             (tr("SEARCH"), fmt_key("Ctrl+S")),
             (tr("REMOVE_SELECTED"), fmt_key("Ctrl+R")),
             (tr("CLEAR_VISIBLE_LIST"), fmt_key("Alt+Backspace")),
-            (tr("KEYBOARD_SHORTCUTS"), fmt_key("F1")),
         ]
 
-        for action_name, keys in shortcuts:
-            QTreeWidgetItem(tree, [action_name, keys])
+        shortcuts = [
+            (tr("OPEN_FILES"), fmt_key("Ctrl+O"), []),
+            (tr("OPEN_FOLDER"), fmt_key("Ctrl+I"), []),
+            (f"{tr('PAUSE')} / {tr('PLAY')}", fmt_key("Space"), []),
+            (tr("SEEK_BACKWARD"), f"{fmt_key('Left')} / {tr('WHEEL_DOWN')}", []),
+            (tr("SEEK_FORWARD"), f"{fmt_key('Right')} / {tr('WHEEL_UP')}", []),
+            (tr("VOLUME_DOWN"), fmt_key("Ctrl+Down"), []),
+            (tr("VOLUME_UP"), fmt_key("Ctrl+Up"), []),
+            (tr("SUBTITLE_SIZE_DOWN"), fmt_key("Ctrl+-"), []),
+            (tr("SUBTITLE_SIZE_UP"), f"{fmt_key('Ctrl+=')} / {fmt_key('Ctrl++')}", []),
+            (tr("PREVIOUS"), fmt_key("Ctrl+Left"), []),
+            (tr("NEXT"), fmt_key("Ctrl+Right"), []),
+            (tr("FULLSCREEN"), f"{fmt_key('Ctrl+F')} / {tr('DOUBLE_CLICK')}", []),
+            (tr("TOGGLE_FULLSCREEN_UI"), f"{fmt_key('Ctrl+H')} / {tr('RIGHT_CLICK')}", []),
+            (tr("PLAYLIST"), fmt_key("Ctrl+P"), playlist_shortcuts),
+            (tr("KEYBOARD_SHORTCUTS"), fmt_key("F1"), []),
+        ]
 
-        tree.header().setStretchLastSection(False)
-        tree.resizeColumnToContents(0)
-        tree.resizeColumnToContents(1)
-        col0_w = tree.columnWidth(0) + 16
-        col1_w = tree.columnWidth(1) + 8
-        tree.setColumnWidth(0, col0_w)
-        tree.setColumnWidth(1, col1_w)
+        for action_name, keys, sub_items in shortcuts:
+            parent_item = QTreeWidgetItem(tree, [action_name])
+            font = parent_item.font(0)
+            font.setUnderline(True)
+            parent_item.setFont(0, font)
 
-        header_h = tree.header().sizeHint().height()
-        rows_h = sum(tree.sizeHintForRow(i) for i in range(tree.topLevelItemCount()))
-        frame_w = tree.frameWidth() * 2
+            QTreeWidgetItem(parent_item, [keys])
 
-        tree.setFixedSize(col0_w + col1_w + frame_w, header_h + rows_h + frame_w)
-        tree.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            for sub_action, sub_keys in sub_items:
+                sub_parent = QTreeWidgetItem(parent_item, [sub_action])
+                sub_font = sub_parent.font(0)
+                sub_font.setUnderline(True)
+                sub_parent.setFont(0, sub_font)
+
+                QTreeWidgetItem(sub_parent, [sub_keys])
+                sub_parent.setExpanded(True)
+            parent_item.setExpanded(True)
+
+        def _filter_shortcuts(text: str):
+            query = text.strip().lower()
+            for i in range(tree.topLevelItemCount()):
+                parent_item = tree.topLevelItem(i)
+                parent_matches = not query or query in parent_item.text(0).lower()
+                any_child_visible = False
+
+                for j in range(parent_item.childCount()):
+                    child = parent_item.child(j)
+                    if child.childCount() == 0:
+                        # Direct shortcut leaf (e.g. Ctrl+P)
+                        leaf_matches = parent_matches or query in child.text(0).lower()
+                        child.setHidden(not leaf_matches)
+                        if leaf_matches:
+                            any_child_visible = True
+                    else:
+                        # Sub-action inside Playlist (e.g. Move up > Alt+Up)
+                        grandchild = child.child(0)
+                        sub_matches = (
+                            parent_matches
+                            or query in child.text(0).lower()
+                            or (grandchild is not None and query in grandchild.text(0).lower())
+                        )
+                        child.setHidden(not sub_matches)
+                        if sub_matches:
+                            child.setExpanded(True)
+                            any_child_visible = True
+
+                visible = parent_matches or any_child_visible
+                parent_item.setHidden(not visible)
+                if visible:
+                    parent_item.setExpanded(True)
+
+        search_bar.textChanged.connect(_filter_shortcuts)
         layout.addWidget(tree)
 
-        dialog.adjustSize()
         dialog.exec()
 
     def show_about(self):

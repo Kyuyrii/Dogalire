@@ -32,6 +32,16 @@
     </p>
   </description>
   <releases>
+    <release version="2.1" date="2026-12-28">
+      <description>
+        <ul>
+          <li>Fixed an issue where the playlist would be recreated upon finishing the first item being played.</li>
+          <li>The name of the item currently playing in the playlist will no longer appear in bold.</li>
+          <li>When manually skipping backward or forward, the item that begins playing will be selected and displayed within the playlist.</li>
+          <li>The appearance of the shortcuts window has been updated.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.0" date="2026-12-27">
       <description>
         <ul>
@@ -156,7 +166,7 @@
   </branding>
   <screenshots>
     <screenshot type="default">
-      <image width="1568" height="900">https://raw.githubusercontent.com/Kyuyrii/Dogalire/4569af2663b3071ad9cc4834f20e1deb30c0e261/metainfo/dogalire_lubuntu.png</image>
+      <image width="1568" height="900">https://raw.githubusercontent.com/Kyuyrii/Dogalire/6f000d1432edf665fa84802e0aeebe339064f178/metainfo/dogalire_lubuntu.png</image>
       <caption>Dogalire on Lubuntu</caption>
     </screenshot>
   </screenshots>
