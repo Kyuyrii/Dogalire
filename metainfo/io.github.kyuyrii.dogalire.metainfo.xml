@@ -32,6 +32,14 @@
     </p>
   </description>
   <releases>
+    <release version="2.2" date="2026-12-29">
+      <description>
+        <ul>
+          <li>Added a search for subtitle tracks in the folder track/subtitle.</li>
+          <li>Added a search for audio tracks in the folder track/audio.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.1" date="2026-12-28">
       <description>
         <ul>
