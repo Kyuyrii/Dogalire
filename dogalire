@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "2.3" + __package_type__
+__version__ = "2.4" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -1154,15 +1154,36 @@ class Dogalire(QMainWindow):
         if not paths:
             return
 
+        existing_names = {
+            os.path.basename(item.get("filename", ""))
+            for item in (self.mpv.playlist or [])
+            if item.get("filename")
+        }
+
         if self.playlist_widget.count() == 0:
             self._should_scroll_to_playing = True
             self.shuffle_action.setChecked(False)
             self.mpv.pause = False
 
+        has_duplicates = False
         for path in paths:
             resolved_path = os.path.realpath(path) if os.path.exists(path) else path
-            self._last_loaded_item = (os.path.basename(resolved_path) or resolved_path, resolved_path)
+            name = os.path.basename(resolved_path) or resolved_path
+            if not os.path.isdir(resolved_path) and name in existing_names:
+                has_duplicates = True
+                continue
+            if not os.path.isdir(resolved_path):
+                existing_names.add(name)
+            self._last_loaded_item = (name, resolved_path)
             self.mpv.loadfile(resolved_path, "append-play")
+
+        if has_duplicates and hasattr(self, "tray_icon") and self.tray_icon.supportsMessages():
+            self.tray_icon.showMessage(
+                APP_NAME,
+                tr("FILES_ALREADY_IN_PLAYLIST_IGNORED"),
+                self.windowIcon(),
+                2500,
+            )
 
     def add_external_video_dialog(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -1679,6 +1700,28 @@ class Dogalire(QMainWindow):
                 self.playlist_widget.scrollToItem(current)
 
     def _rebuild_playlist_widget(self, playlist: list):
+        seen_names = set()
+        duplicate_indices = []
+        for idx, item in enumerate(playlist):
+            fn = item.get("filename", "")
+            name = os.path.basename(fn) or fn
+            if name and name in seen_names:
+                duplicate_indices.append(idx)
+            elif name:
+                seen_names.add(name)
+
+        if duplicate_indices:
+            for dup_idx in reversed(duplicate_indices):
+                self.mpv.command_async("playlist-remove", dup_idx)
+            if hasattr(self, "tray_icon") and self.tray_icon.supportsMessages():
+                self.tray_icon.showMessage(
+                    APP_NAME,
+                    tr("FILES_ALREADY_IN_PLAYLIST_IGNORED"),
+                    self.windowIcon(),
+                    2500,
+                )
+            return
+
         self._is_removing_playlist_item = False
         scrollbar = self.playlist_widget.verticalScrollBar()
         scroll_pos = scrollbar.value()

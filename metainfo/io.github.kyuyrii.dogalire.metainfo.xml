@@ -32,6 +32,13 @@
     </p>
   </description>
   <releases>
+    <release version="2.4" date="2026-12-31">
+      <description>
+        <ul>
+          <li>Files with the same names as files already in the playlist will be ignored.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.3" date="2026-12-31">
       <description>
         <ul>
