@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "2.2" + __package_type__
+__version__ = "2.3" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -356,7 +356,7 @@ def create_relative_playlist(paths: list[str], scan_subfolders: bool = False) ->
                     f for f in iterator
                     if f.is_file()
                     and f.suffix.lower() in MEDIA_EXTS
-                    and not any(part in ("Dogalire", "track") for part in f.relative_to(target).parts)
+                    and "track" not in f.relative_to(target).parts
                 ),
                 key=lambda f: str(f).lower(),
             )
@@ -607,9 +607,9 @@ class Dogalire(QMainWindow):
             alang=self.settings["player"].get("audio_lang", ""),
             slang=self.settings["player"].get("sub_lang", ""),
             sub_auto="fuzzy",
-            sub_file_paths="Dogalire/subtitle:Dogalire:track/subtitle",
+            sub_file_paths="track/subtitle:track",
             audio_file_auto="fuzzy",
-            audio_file_paths="Dogalire/audio:Dogalire:track/audio",
+            audio_file_paths="track/audio:track",
             volume=self.settings["player"].get("volume", 100),
             sub_scale=self.settings["player"].get("sub_scale", 1.0),
             log_handler=_mpv_log_handler,

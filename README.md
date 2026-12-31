@@ -35,9 +35,9 @@ Subtitle and audio files are loaded automatically if their names are similar to 
 
 For a file named `opening.mkv`, the app will load files such as `opening.ass` and `opening.mka`, as well as files containing a language code, such as `opening.pt.ass` and `opening.pt.mka`.
 
-The app also searches for subtitles in the `Dogalire/subtitle`, `Dogalire` and `track/subtitle` subfolders.
+The app also searches for subtitles in the `track/subtitle` and `track` subfolders.
 
-Similarly, it searches for audio files in the `Dogalire/audio`, `Dogalire` and `track/audio` subfolders.
+Similarly, it searches for audio files in the `track/audio` and `track` subfolders.
 
 ## About drag and drop
 When the playlist is empty, dropping media files and/or folders will add them to it.

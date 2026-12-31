@@ -32,6 +32,14 @@
     </p>
   </description>
   <releases>
+    <release version="2.3" date="2026-12-31">
+      <description>
+        <ul>
+          <li>Subtitle tracks will now only be searched for in the track/subtitle and track folders.</li>
+          <li>Audio tracks will now only be searched for in the track/audio and track folders.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.2" date="2026-12-29">
       <description>
         <ul>
