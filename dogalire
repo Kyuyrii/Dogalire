@@ -30,11 +30,11 @@ try:
         QFileDialog, QStyle, QProxyStyle, QSizePolicy, QDockWidget,
         QListWidget, QAbstractItemView, QDialog, QGridLayout, QLineEdit,
         QMessageBox, QCheckBox, QToolBar, QTreeWidget, QTreeWidgetItem,
-        QSystemTrayIcon, QMenu
+        QSystemTrayIcon, QMenu, QInputDialog
     )
-    from PySide6.QtOpenGLWidgets import QOpenGLWidget
+    from PySide6.QtOpenGL import QOpenGLWindow
     from PySide6.QtCore import (
-        Qt, Signal, QSize, QTimer, QTranslator, QLibraryInfo, QEvent, QLocale
+        Qt, Signal, QSize, QTimer, QTranslator, QLibraryInfo, QEvent, QLocale, QStandardPaths
     )
     from PySide6.QtGui import (
         QIcon, QKeySequence, QShortcut, QOpenGLContext, QAction, QActionGroup
@@ -61,7 +61,7 @@ elif os.environ.get("APPIMAGE"):
 else:
     __package_type__ = ""
 
-__version__ = "2.4" + __package_type__
+__version__ = "3.0" + __package_type__
 __creator__ = "<a href='https://github.com/Kyuyrii'>Kyuyrii</a>"
 
 APP_NAME = "Dogalire"
@@ -84,15 +84,15 @@ if "--help" in sys.argv:
     )
     sys.exit(0)
 
-# XDG directories
-xdg_config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-xdg_data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-xdg_state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
-user_home_dir = Path(os.environ["SNAP_REAL_HOME"]) if (os.environ.get("SNAP") and subprocess.run(["snapctl", "is-connected", "home"]).returncode == 0) else Path.home()
+# Application directories via QStandardPaths
+user_home_dir = (
+    Path(os.environ["SNAP_REAL_HOME"])
+    if (os.environ.get("SNAP") and subprocess.run(["snapctl", "is-connected", "home"]).returncode == 0)
+    else Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.HomeLocation))
+)
 
-dogalire_config_dir = xdg_config_home / "Dogalire"
-dogalire_data_dir = xdg_data_home / "Dogalire"
-dogalire_state_dir = xdg_state_home / "Dogalire"
+dogalire_config_dir = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.ConfigLocation)) / APP_NAME
+dogalire_state_dir = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.StateLocation)) / APP_NAME
 dogalire_settings_file = dogalire_config_dir / "dogalire-settings.toml"
 mpv_watch_later_dir = dogalire_state_dir / "watch_later"
 
@@ -130,18 +130,13 @@ def load_translations():
 
     # Translation folders
     translation_dirs = [
-        dogalire_data_dir / "translation",
         Path(sys.argv[0]).resolve().parent / "translation",
-        Path(sys.argv[0]).resolve().parent.parent / "share" / "Dogalire" / "translation",
+        Path(sys.argv[0]).resolve().parent.parent / "share" / APP_NAME / "translation",
+        *(
+            Path(loc) / APP_NAME / "translation"
+            for loc in QStandardPaths.standardLocations(QStandardPaths.StandardLocation.GenericDataLocation)
+        ),
     ]
-
-    if "XDG_DATA_DIRS" in os.environ:
-        for path in os.environ["XDG_DATA_DIRS"].split(":"):
-            if path:
-                translation_dirs.append(Path(path) / "Dogalire" / "translation")
-    else:
-        translation_dirs.append(Path("/usr/share/Dogalire/translation"))
-        translation_dirs.append(Path("/usr/local/share/Dogalire/translation"))
 
     for translation_folder in translation_dirs:
         if translation_folder.exists():
@@ -209,12 +204,16 @@ def create_default_settings() -> dict:
             "sub_lang": "",
             "scan_subfolders": False,
             "disable_hwdec": False,
+            "show_playback_information": False,
         },
         "window": {
             "windowSize": [680, 478],
             "isMaximized": False,
             "playlist_visible": False,
             "playlist_width": 320,
+        },
+        "path": {
+            "screenshot_path": "",
         }
     }
 
@@ -366,7 +365,21 @@ def create_relative_playlist(paths: list[str], scan_subfolders: bool = False) ->
     if not collected:
         return None
 
-    playlist_path = base_dir / "playlist.m3u8"
+    text, ok = QInputDialog.getText(
+        None,
+        APP_NAME,
+        tr("RELATIVE_PLAYLIST_NAME_PROMPT"),
+    )
+    if not ok:
+        return None
+
+    raw_name = text.strip()
+    if not raw_name:
+        return None
+    if not raw_name.lower().endswith(".m3u8"):
+        raw_name += ".m3u8"
+
+    playlist_path = base_dir / raw_name
     if playlist_path.exists():
         return (playlist_path, False)
 
@@ -383,13 +396,14 @@ def _get_proc_address(_ctx, name: bytes):
         return 0
     return gl_ctx.getProcAddress(name)
 
-class MpvOpenGLWidget(QOpenGLWidget):
-    # OpenGL widget that renders libmpv frames directly.
+class MpvOpenGLWindow(QOpenGLWindow):
+    # Native OpenGL window that renders libmpv frames directly without an intermediate FBO.
     frame_swapped_signal = Signal()
 
-    def __init__(self, mpv_instance: mpv.MPV, parent=None):
-        super().__init__(parent)
+    def __init__(self, mpv_instance: mpv.MPV, main_window: QMainWindow):
+        super().__init__()
         self.mpv = mpv_instance
+        self.main_window = main_window
         self.mpv_gl = None
         self.has_video = False
         self._proc_addr_fn = mpv.MpvGlGetProcAddressFn(_get_proc_address)
@@ -409,19 +423,20 @@ class MpvOpenGLWidget(QOpenGLWidget):
     def paintGL(self):
         if self.mpv_gl is None:
             return
+        self.mpv_gl.update()
         if not self.has_video:
             gl = QOpenGLContext.currentContext().functions()
             gl.glClearColor(0.0, 0.0, 0.0, 1.0)
             gl.glClear(0x00004000)
             return
-        ratio = self.devicePixelRatioF()
+        ratio = self.devicePixelRatio()
         w = int(self.width() * ratio)
         h = int(self.height() * ratio)
-        fbo = self.defaultFramebufferObject()
         self.mpv_gl.render(
             flip_y=True,
-            opengl_fbo={"w": w, "h": h, "fbo": fbo},
+            opengl_fbo={"w": w, "h": h, "fbo": 0},
         )
+        self.mpv_gl.report_swap()
 
     def cleanup(self):
         if self.mpv_gl is not None:
@@ -432,17 +447,31 @@ class MpvOpenGLWidget(QOpenGLWidget):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            win = self.window()
-            if hasattr(win, "_toggle_fullscreen"):
-                win._toggle_fullscreen()
+            if hasattr(self.main_window, "_toggle_fullscreen"):
+                self.main_window._toggle_fullscreen()
         super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.RightButton:
-            win = self.window()
-            if hasattr(win, "toggle_ui"):
-                win.toggle_ui()
+        if event.button() == Qt.MouseButton.MiddleButton:
+            if hasattr(self.main_window, "play_action") and self.main_window.play_action.isEnabled():
+                self.main_window.play_action.trigger()
+        elif event.button() == Qt.MouseButton.RightButton:
+            if hasattr(self.main_window, "toggle_ui"):
+                self.main_window.toggle_ui()
         super().mousePressEvent(event)
+
+    def event(self, event):
+        etype = event.type()
+        if etype in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
+            if event.mimeData().hasUrls():
+                event.acceptProposedAction()
+                return True
+        elif etype == QEvent.Type.Drop:
+            if event.mimeData().hasUrls() and hasattr(self.main_window, "_handle_drop_urls"):
+                self.main_window._handle_drop_urls(event.mimeData().urls(), dropped_on_playlist=False)
+                event.acceptProposedAction()
+                return True
+        return super().event(event)
 
 class AbsoluteSliderStyle(QProxyStyle):
     def styleHint(self, hint, option=None, widget=None, returnData=None):
@@ -498,10 +527,15 @@ class SettingsDialog(IgnoreEnterDialog):
         self.disable_hwdec_checkbox.setChecked(self.settings["player"].get("disable_hwdec", False))
         layout.addWidget(self.disable_hwdec_checkbox, 3, 0, 1, 2)
 
+        # Show playback information
+        self.show_info_checkbox = QCheckBox(tr("SHOW_PLAYBACK_INFORMATION"))
+        self.show_info_checkbox.setChecked(self.settings["player"].get("show_playback_information", False))
+        layout.addWidget(self.show_info_checkbox, 4, 0, 1, 2)
+
         # Save button
         save_action = QPushButton(tr("SAVE_BUTTON"))
         save_action.clicked.connect(self.save_and_close)
-        layout.addWidget(save_action, 4, 1, alignment=Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(save_action, 5, 1, alignment=Qt.AlignmentFlag.AlignRight)
 
         self.setLayout(layout)
 
@@ -510,11 +544,13 @@ class SettingsDialog(IgnoreEnterDialog):
         sub_lang = self.sub_lang_input.text().strip()
         scan_subfolders = self.scan_subfolders_checkbox.isChecked()
         disable_hwdec = self.disable_hwdec_checkbox.isChecked()
+        show_info = self.show_info_checkbox.isChecked()
 
         self.settings["player"]["audio_lang"] = audio_lang
         self.settings["player"]["sub_lang"] = sub_lang
         self.settings["player"]["scan_subfolders"] = scan_subfolders
         self.settings["player"]["disable_hwdec"] = disable_hwdec
+        self.settings["player"]["show_playback_information"] = show_info
 
         save_settings(self.settings)
 
@@ -524,10 +560,13 @@ class SettingsDialog(IgnoreEnterDialog):
             parent.settings["player"]["sub_lang"] = sub_lang
             parent.settings["player"]["scan_subfolders"] = scan_subfolders
             parent.settings["player"]["disable_hwdec"] = disable_hwdec
+            parent.settings["player"]["show_playback_information"] = show_info
             parent.mpv.alang = audio_lang
             parent.mpv.slang = sub_lang
             parent.mpv.directory_mode = "auto" if scan_subfolders else "ignore"
             parent.mpv.hwdec = "no" if disable_hwdec else "auto-copy-safe"
+            if not parent._is_idle and parent._stats_visible != show_info:
+                parent._set_stats_visible(show_info)
 
         self.accept()
 
@@ -554,6 +593,7 @@ class Dogalire(QMainWindow):
     sig_title_changed = Signal(str)
     sig_playlist_changed = Signal(list)
     sig_stream_retry = Signal(str)
+    sig_screenshot_saved = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -583,26 +623,36 @@ class Dogalire(QMainWindow):
                 sys.stdout.write(f"[{component}] {message}")
                 sys.stdout.flush()
 
+            if component == "cplayer":
+                clean_msg = message.strip()
+                if clean_msg.startswith("Screenshot: '") and clean_msg.endswith("'"):
+                    saved_path = clean_msg[len("Screenshot: '"):-1]
+                    self.sig_screenshot_saved.emit(os.path.basename(saved_path))
+
             if loglevel in ("error", "fatal") and component in ("cplayer", "open_dir", "stream", "demux"):
                 clean_msg = message.strip()
                 if clean_msg:
-                    title, path_str = self._last_loaded_item
-                    label = f"'{title}' ({path_str})" if title and title != path_str else (f"({path_str})" if path_str else "")
-                    target = f" {label}" if label else ""
-                    print(f"[Dogalire]: Failed to play{target}: {clean_msg}", flush=True)
+                    if clean_msg.startswith("Can't save screenshot"):
+                        print(f"[Dogalire]: {clean_msg}", flush=True)
+                    else:
+                        title, path_str = self._last_loaded_item
+                        label = f"'{title}' ({path_str})" if title and title != path_str else (f"({path_str})" if path_str else "")
+                        target = f" {label}" if label else ""
+                        print(f"[Dogalire]: Failed to play{target}: {clean_msg}", flush=True)
 
         # Initialize MPV instance for libmpv OpenGL rendering
         self.mpv = mpv.MPV(
             vo="libmpv",
             osc=False,
             load_console=False,
-            load_scripts=False,
+            load_scripts=True,
             keep_open=True,
             hwdec="no" if self.settings["player"].get("disable_hwdec", False) else "auto-copy-safe",
             watch_later_directory=str(mpv_watch_later_dir),
             audio_display="external-first",
             directory_mode="auto" if self.settings["player"].get("scan_subfolders", False) else "ignore",
             directory_filter_types="video,audio,playlist",
+            load_unsafe_playlists=True,
             ytdl=False,
             alang=self.settings["player"].get("audio_lang", ""),
             slang=self.settings["player"].get("sub_lang", ""),
@@ -610,10 +660,15 @@ class Dogalire(QMainWindow):
             sub_file_paths="track/subtitle:track",
             audio_file_auto="fuzzy",
             audio_file_paths="track/audio:track",
+            screenshot_format="png",
+            screenshot_png_compression=1,
+            screenshot_template="Dogalire_%tY-%tm-%td_%tH-%tM-%tS-%n",
+            screenshot_dir=self.settings["path"].get("screenshot_path", ""),
             volume=self.settings["player"].get("volume", 100),
             sub_scale=self.settings["player"].get("sub_scale", 1.0),
             log_handler=_mpv_log_handler,
         )
+        self.mpv.set_loglevel("info")
 
         self._retried_stream_path = ""
         self.sig_stream_retry.connect(self._retry_without_broken_watch_later)
@@ -628,6 +683,11 @@ class Dogalire(QMainWindow):
                 if path_str and os.path.exists(path_str) and self._retried_stream_path != path_str:
                     self._retried_stream_path = path_str
                     self.sig_stream_retry.emit(path_str)
+            elif reason == mpv.MpvEventEndFile.EOF:
+                try:
+                    self.mpv.command_async("delete-watch-later-config")
+                except Exception:
+                    pass
 
         self._is_seeking = False
         self._was_playing_before_seek = False
@@ -635,6 +695,7 @@ class Dogalire(QMainWindow):
         self._was_maximized_before_fs = False
         self._is_idle = True
         self._is_paused = True
+        self._stats_visible = False
         self._duration = 0.0
         self._should_scroll_to_playing = False
         self._last_notified_title = ""
@@ -673,6 +734,11 @@ class Dogalire(QMainWindow):
         open_folder_action = QAction(tr("OPEN_FOLDER"), self)
         open_folder_action.triggered.connect(self.open_folder_dialog)
         file_menu.addAction(open_folder_action)
+
+        self.change_screenshot_path_action = QAction(tr("SCREENSHOT_PATH"), self)
+        self.change_screenshot_path_action.setEnabled(bool(self.settings["path"].get("screenshot_path", "")))
+        self.change_screenshot_path_action.triggered.connect(self._change_screenshot_path)
+        file_menu.addAction(self.change_screenshot_path_action)
 
         # Track menu
         track_menu = menubar.addMenu(tr("TRACK"))
@@ -772,9 +838,11 @@ class Dogalire(QMainWindow):
 
     def _setup_ui(self):
         # OpenGL video viewport
-        self.gl_widget = MpvOpenGLWidget(self.mpv, self)
-        self.gl_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setCentralWidget(self.gl_widget)
+        self.gl_widget = MpvOpenGLWindow(self.mpv, self)
+        self.gl_container = QWidget.createWindowContainer(self.gl_widget, self)
+        self.gl_container.setAcceptDrops(True)
+        self.gl_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setCentralWidget(self.gl_container)
 
         # Bottom controls panel
         self.controls_container = QWidget()
@@ -904,6 +972,16 @@ class Dogalire(QMainWindow):
         self.fs_action.triggered.connect(self._toggle_fullscreen)
         self.toolbar.addAction(self.fs_action)
 
+        # Screenshot capture action
+        self.capture_action = QAction(
+            QIcon.fromTheme("insert-image"),
+            tr("CAPTURE_SCREENSHOT"),
+            self,
+        )
+        self.capture_action.setEnabled(False)
+        self.capture_action.triggered.connect(self._take_screenshot)
+        self.toolbar.addAction(self.capture_action)
+
         controls_layout.addWidget(self.toolbar)
         controls_layout.addLayout(timeline_layout)
         self.controls_container.setFixedHeight(self.controls_container.sizeHint().height())
@@ -1022,6 +1100,7 @@ class Dogalire(QMainWindow):
         dock_layout.addWidget(self.playlist_search_bar)
 
         self.playlist_widget = QListWidget()
+        self.playlist_widget.setIconSize(QSize(16, 16))
         self.playlist_widget.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.playlist_widget.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.playlist_widget.itemDoubleClicked.connect(self._on_playlist_item_activated)
@@ -1030,7 +1109,7 @@ class Dogalire(QMainWindow):
         QShortcut(QKeySequence(Qt.Key.Key_Enter), self.playlist_widget, self._play_selected_playlist_item, context=Qt.ShortcutContext.WidgetShortcut)
         QShortcut(QKeySequence("Alt+Up"), self.playlist_dock, lambda: self.move_up_action.trigger() if self.move_up_action.isEnabled() else None, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         QShortcut(QKeySequence("Alt+Down"), self.playlist_dock, lambda: self.move_down_action.trigger() if self.move_down_action.isEnabled() else None, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        QShortcut(QKeySequence("Ctrl+R"), self.playlist_dock, self._remove_selected_playlist_item, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("Alt+R"), self.playlist_dock, self._remove_selected_playlist_item, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         QShortcut(QKeySequence("Alt+Backspace"), self.playlist_dock, lambda: self.clear_action.trigger() if self.clear_action.isEnabled() else None, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         dock_layout.addWidget(self.playlist_widget)
 
@@ -1045,23 +1124,24 @@ class Dogalire(QMainWindow):
             self.playlist_dock.hide()
 
     def _setup_shortcuts(self):
-        QShortcut(QKeySequence("Ctrl+O"), self, self.open_files_dialog)
-        QShortcut(QKeySequence("Ctrl+I"), self, self.open_folder_dialog)
+        QShortcut(QKeySequence("Alt+O"), self, self.open_files_dialog)
+        QShortcut(QKeySequence("Alt+I"), self, self.open_folder_dialog)
         QShortcut(QKeySequence("Space"), self, lambda: self.play_action.trigger() if self.play_action.isEnabled() else None)
         QShortcut(QKeySequence("Left"), self, lambda: self._seek_relative(-5))
         QShortcut(QKeySequence("Right"), self, lambda: self._seek_relative(5))
-        QShortcut(QKeySequence("Ctrl+Down"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() - 5))
-        QShortcut(QKeySequence("Ctrl+Up"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() + 5))
-        QShortcut(QKeySequence("Ctrl+-"), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() - 0.1, 1)))
-        QShortcut(QKeySequence("Ctrl+="), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() + 0.1, 1)))
-        QShortcut(QKeySequence("Ctrl++"), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() + 0.1, 1)))
-        QShortcut(QKeySequence("Ctrl+Left"), self, lambda: self.prev_action.trigger() if self.prev_action.isEnabled() else None)
-        QShortcut(QKeySequence("Ctrl+Right"), self, lambda: self.next_action.trigger() if self.next_action.isEnabled() else None)
-        QShortcut(QKeySequence("Ctrl+F"), self, self._toggle_fullscreen)
-        QShortcut(QKeySequence("Ctrl+H"), self, self.toggle_ui)
-        QShortcut(QKeySequence("Ctrl+P"), self, self._toggle_playlist_dock)
-        QShortcut(QKeySequence("Ctrl+S"), self, self._activate_playlist_search_shortcut)
-        QShortcut(QKeySequence("F1"), self, self.show_shortcuts)
+        QShortcut(QKeySequence("Alt+Down"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() - 5))
+        QShortcut(QKeySequence("Alt+Up"), self, lambda: self.vol_spin.setValue(self.vol_spin.value() + 5))
+        QShortcut(QKeySequence("Alt+-"), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() - 0.1, 1)))
+        QShortcut(QKeySequence("Alt+="), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() + 0.1, 1)))
+        QShortcut(QKeySequence("Alt++"), self, lambda: self.sub_scale_spin.setValue(round(self.sub_scale_spin.value() + 0.1, 1)))
+        QShortcut(QKeySequence("Alt+Left"), self, lambda: self.prev_action.trigger() if self.prev_action.isEnabled() else None)
+        QShortcut(QKeySequence("Alt+Right"), self, lambda: self.next_action.trigger() if self.next_action.isEnabled() else None)
+        QShortcut(QKeySequence("Alt+C"), self, lambda: self.capture_action.trigger() if self.capture_action.isEnabled() else None)
+        QShortcut(QKeySequence("Alt+F"), self, self._toggle_fullscreen)
+        QShortcut(QKeySequence("Alt+H"), self, self.toggle_ui)
+        QShortcut(QKeySequence("Alt+P"), self, self._toggle_playlist_dock)
+        QShortcut(QKeySequence("Alt+S"), self, self._activate_playlist_search_shortcut)
+        QShortcut(QKeySequence("Alt+K"), self, self.show_shortcuts)
 
     def _setup_mpv_observers(self):
         self.sig_time_pos.connect(self._update_time_ui)
@@ -1072,6 +1152,7 @@ class Dogalire(QMainWindow):
         self.sig_tracks_changed.connect(self._rebuild_track_menus)
         self.sig_title_changed.connect(self._update_window_title)
         self.sig_playlist_changed.connect(self._rebuild_playlist_widget)
+        self.sig_screenshot_saved.connect(self._on_screenshot_saved)
 
         @self.mpv.property_observer("time-pos")
         def on_time_pos(_name, val):
@@ -1150,8 +1231,40 @@ class Dogalire(QMainWindow):
         if folder_path:
             self._open_paths([folder_path])
 
+    def _expand_input_paths(self, paths: list[str]) -> list[str]:
+        scan_sub = bool(self.settings["player"].get("scan_subfolders", False))
+        expanded: list[str] = []
+
+        for raw_path in paths:
+            if not os.path.exists(raw_path):
+                expanded.append(raw_path)
+                continue
+            target = Path(os.path.realpath(raw_path))
+            if target.is_file():
+                if target.suffix.lower() in MEDIA_EXTS:
+                    expanded.append(str(target))
+            elif target.is_dir():
+                iterator = target.rglob("*") if scan_sub else target.iterdir()
+                dir_files = sorted(
+                    (
+                        f for f in iterator
+                        if f.is_file()
+                        and f.suffix.lower() in MEDIA_EXTS
+                        and "track" not in f.relative_to(target).parts
+                    ),
+                    key=lambda f: str(f).lower(),
+                )
+                for f in dir_files:
+                    expanded.append(str(f))
+
+        return expanded
+
     def _open_paths(self, paths: list[str]):
         if not paths:
+            return
+
+        expanded_paths = self._expand_input_paths(paths)
+        if not expanded_paths:
             return
 
         existing_names = {
@@ -1160,22 +1273,52 @@ class Dogalire(QMainWindow):
             if item.get("filename")
         }
 
+        at_playlist_end = bool(getattr(self.mpv, "eof_reached", False))
+
         if self.playlist_widget.count() == 0:
             self._should_scroll_to_playing = True
             self.shuffle_action.setChecked(False)
             self.mpv.pause = False
+        elif at_playlist_end:
+            self._should_scroll_to_playing = True
+
+        load_mode = "append-play" if self.playlist_widget.count() == 0 else "append"
+        pending_files: list[str] = []
+        added_any = False
+
+        def _flush_pending():
+            nonlocal added_any
+            if not pending_files:
+                return
+            if len(pending_files) == 1:
+                self.mpv.loadfile(pending_files[0], load_mode)
+            else:
+                m3u_data = "\n".join(pending_files) + "\n"
+                self.mpv.loadlist(f"memory://{m3u_data}", load_mode)
+            pending_files.clear()
+            added_any = True
 
         has_duplicates = False
-        for path in paths:
-            resolved_path = os.path.realpath(path) if os.path.exists(path) else path
+        for resolved_path in expanded_paths:
             name = os.path.basename(resolved_path) or resolved_path
-            if not os.path.isdir(resolved_path) and name in existing_names:
+            if resolved_path.lower().endswith(PLAYLIST_EXTS):
+                _flush_pending()
+                self._last_loaded_item = (name, resolved_path)
+                self.mpv.loadlist(resolved_path, load_mode)
+                added_any = True
+                continue
+            if name in existing_names:
                 has_duplicates = True
                 continue
-            if not os.path.isdir(resolved_path):
-                existing_names.add(name)
+            existing_names.add(name)
             self._last_loaded_item = (name, resolved_path)
-            self.mpv.loadfile(resolved_path, "append-play")
+            pending_files.append(resolved_path)
+
+        _flush_pending()
+
+        if at_playlist_end and added_any:
+            self.mpv.command_async("playlist-next")
+            self.mpv.command_async("set", "pause", "no")
 
         if has_duplicates and hasattr(self, "tray_icon") and self.tray_icon.supportsMessages():
             self.tray_icon.showMessage(
@@ -1217,6 +1360,18 @@ class Dogalire(QMainWindow):
         if not urls:
             return
 
+        drop_pos = event.position().toPoint()
+        dropped_on_playlist = (
+            self.playlist_dock.isVisible()
+            and self.playlist_dock.geometry().contains(drop_pos)
+        )
+        self._handle_drop_urls(urls, dropped_on_playlist)
+        event.acceptProposedAction()
+
+    def _handle_drop_urls(self, urls, dropped_on_playlist: bool):
+        if not urls:
+            return
+
         paths = [
             url.toLocalFile() if url.isLocalFile() else url.toString()
             for url in urls
@@ -1224,12 +1379,6 @@ class Dogalire(QMainWindow):
         paths = [p for p in paths if p]
         if not paths:
             return
-
-        drop_pos = event.position().toPoint()
-        dropped_on_playlist = (
-            self.playlist_dock.isVisible()
-            and self.playlist_dock.geometry().contains(drop_pos)
-        )
 
         if dropped_on_playlist or self._is_idle:
             media_paths = [
@@ -1268,8 +1417,6 @@ class Dogalire(QMainWindow):
 
             if playlist_paths:
                 self._open_paths(playlist_paths)
-
-        event.acceptProposedAction()
 
     # --- UI & Track Menu Updates ---
 
@@ -1326,11 +1473,74 @@ class Dogalire(QMainWindow):
             self.seek_slider.setValue(curr)
             self.seek_slider.blockSignals(False)
 
+    def _set_stats_visible(self, visible: bool):
+        if self._stats_visible == visible:
+            return
+        self._stats_visible = visible
+        self.mpv.command_async("script-binding", "stats/display-stats-toggle")
+
+    def _sync_capture_actions(self):
+        self.capture_action.setEnabled(self.gl_widget.has_video and not self._is_idle)
+
+    def _select_screenshot_path(self) -> str:
+        folder_path = QFileDialog.getExistingDirectory(
+            self, tr("SELECT_FOLDER"), str(user_home_dir)
+        )
+        if not folder_path:
+            return ""
+        self.settings["path"]["screenshot_path"] = folder_path
+        save_settings(self.settings)
+        self.mpv.screenshot_dir = folder_path
+        self.change_screenshot_path_action.setEnabled(True)
+        print(f"[Dogalire]: Screenshot directory set to: {folder_path}", flush=True)
+        return folder_path
+
+    def _on_screenshot_saved(self, filename: str):
+        self.mpv.show_text(tr("SCREENSHOT_SAVED", filename=filename), 2000)
+
+    def _take_screenshot(self):
+        if not (self.gl_widget.has_video and not self._is_idle):
+            return
+        screenshot_path = self.settings["path"].get("screenshot_path", "").strip()
+        if not screenshot_path or not os.path.isdir(screenshot_path):
+            was_playing = not bool(self.mpv.pause)
+            if was_playing:
+                self.mpv.pause = True
+            screenshot_path = self._select_screenshot_path()
+            if not screenshot_path:
+                if was_playing:
+                    self.mpv.pause = False
+                return
+            self.mpv.screenshot_dir = screenshot_path
+            self.mpv.command("screenshot")
+            if was_playing:
+                self.mpv.pause = False
+            return
+        self.mpv.screenshot_dir = screenshot_path
+        self.mpv.command_async("screenshot")
+
+    def _change_screenshot_path(self):
+        current_path = self.settings["path"].get("screenshot_path", "").strip()
+        if not current_path:
+            return
+        reply = QMessageBox.question(
+            self,
+            APP_NAME,
+            tr("CHANGE_SCREENSHOT_PATH_PROMPT", path=current_path),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self._select_screenshot_path()
+
     def _on_idle_changed(self, is_idle: bool):
         self._is_idle = is_idle
         self.play_action.setEnabled(not is_idle)
         self.seek_slider.setEnabled(not is_idle)
+        self._sync_capture_actions()
         if is_idle:
+            self._set_stats_visible(False)
             self._stop_inhibit()
             self.gl_widget.has_video = False
             self._duration = 0.0
@@ -1342,8 +1552,12 @@ class Dogalire(QMainWindow):
             self._update_pause_ui(True)
             self._update_window_title("")
             self.gl_widget.update()
+        else:
+            want_stats = bool(self.settings["player"].get("show_playback_information", False))
+            self._set_stats_visible(want_stats)
 
     def _on_vid_changed(self, has_video: bool):
+        self._sync_capture_actions()
         if has_video:
             self.gl_widget.update()
         self._sync_inhibit()
@@ -1910,7 +2124,8 @@ class Dogalire(QMainWindow):
         self.prev_action.setEnabled(False)
         self.next_action.setEnabled(False)
         try:
-            self.mpv.command("write-watch-later-config")
+            if not bool(getattr(self.mpv, "eof_reached", False)):
+                self.mpv.command("write-watch-later-config")
         except Exception:
             pass
         self.mpv.command("stop")
@@ -2000,27 +2215,28 @@ class Dogalire(QMainWindow):
             (tr("PLAY_SELECTED"), fmt_key("Return")),
             (tr("MOVE_UP"), fmt_key("Alt+Up")),
             (tr("MOVE_DOWN"), fmt_key("Alt+Down")),
-            (tr("SEARCH"), fmt_key("Ctrl+S")),
-            (tr("REMOVE_SELECTED"), fmt_key("Ctrl+R")),
+            (tr("SEARCH"), fmt_key("Alt+S")),
+            (tr("REMOVE_SELECTED"), fmt_key("Alt+R")),
             (tr("CLEAR_VISIBLE_LIST"), fmt_key("Alt+Backspace")),
         ]
 
         shortcuts = [
-            (tr("OPEN_FILES"), fmt_key("Ctrl+O"), []),
-            (tr("OPEN_FOLDER"), fmt_key("Ctrl+I"), []),
-            (f"{tr('PAUSE')} / {tr('PLAY')}", fmt_key("Space"), []),
+            (tr("OPEN_FILES"), fmt_key("Alt+O"), []),
+            (tr("OPEN_FOLDER"), fmt_key("Alt+I"), []),
+            (tr("CAPTURE_SCREENSHOT"), fmt_key("Alt+C"), []),
+            (f"{tr('PAUSE')} / {tr('PLAY')}", f"{fmt_key('Space')} / {tr('MIDDLE_CLICK')}", []),
             (tr("SEEK_BACKWARD"), f"{fmt_key('Left')} / {tr('WHEEL_DOWN')}", []),
             (tr("SEEK_FORWARD"), f"{fmt_key('Right')} / {tr('WHEEL_UP')}", []),
-            (tr("VOLUME_DOWN"), fmt_key("Ctrl+Down"), []),
-            (tr("VOLUME_UP"), fmt_key("Ctrl+Up"), []),
-            (tr("SUBTITLE_SIZE_DOWN"), fmt_key("Ctrl+-"), []),
-            (tr("SUBTITLE_SIZE_UP"), f"{fmt_key('Ctrl+=')} / {fmt_key('Ctrl++')}", []),
-            (tr("PREVIOUS"), fmt_key("Ctrl+Left"), []),
-            (tr("NEXT"), fmt_key("Ctrl+Right"), []),
-            (tr("FULLSCREEN"), f"{fmt_key('Ctrl+F')} / {tr('DOUBLE_CLICK')}", []),
-            (tr("TOGGLE_FULLSCREEN_UI"), f"{fmt_key('Ctrl+H')} / {tr('RIGHT_CLICK')}", []),
-            (tr("PLAYLIST"), fmt_key("Ctrl+P"), playlist_shortcuts),
-            (tr("KEYBOARD_SHORTCUTS"), fmt_key("F1"), []),
+            (tr("VOLUME_DOWN"), fmt_key("Alt+Down"), []),
+            (tr("VOLUME_UP"), fmt_key("Alt+Up"), []),
+            (tr("SUBTITLE_SIZE_DOWN"), fmt_key("Alt+-"), []),
+            (tr("SUBTITLE_SIZE_UP"), f"{fmt_key('Alt+=')} / {fmt_key('Alt++')}", []),
+            (tr("PREVIOUS"), fmt_key("Alt+Left"), []),
+            (tr("NEXT"), fmt_key("Alt+Right"), []),
+            (tr("FULLSCREEN"), f"{fmt_key('Alt+F')} / {tr('DOUBLE_CLICK')}", []),
+            (tr("TOGGLE_FULLSCREEN_UI"), f"{fmt_key('Alt+H')} / {tr('RIGHT_CLICK')}", []),
+            (tr("PLAYLIST"), fmt_key("Alt+P"), playlist_shortcuts),
+            (tr("KEYBOARD_SHORTCUTS"), fmt_key("Alt+K"), []),
         ]
 
         for action_name, keys, sub_items in shortcuts:
@@ -2051,7 +2267,7 @@ class Dogalire(QMainWindow):
                 for j in range(parent_item.childCount()):
                     child = parent_item.child(j)
                     if child.childCount() == 0:
-                        # Direct shortcut leaf (e.g. Ctrl+P)
+                        # Direct shortcut leaf (e.g. Alt+P)
                         leaf_matches = parent_matches or query in child.text(0).lower()
                         child.setHidden(not leaf_matches)
                         if leaf_matches:
@@ -2216,7 +2432,8 @@ class Dogalire(QMainWindow):
         save_settings(self.settings)
 
         try:
-            self.mpv.command("write-watch-later-config")
+            if not bool(getattr(self.mpv, "eof_reached", False)):
+                self.mpv.command("write-watch-later-config")
         except Exception:
             pass
         self.gl_widget.cleanup()
@@ -2236,6 +2453,9 @@ if __name__ == "__main__":
     locale.setlocale(locale.LC_NUMERIC, "C")
     app.setApplicationName(APP_NAME)
     app.setDesktopFileName(APP_ID)
+    icon = get_app_icon()
+    if not icon.isNull():
+        app.setWindowIcon(icon)
 
     translator = QTranslator()
     translations_path = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
@@ -2363,9 +2583,10 @@ if __name__ == "__main__":
                     paths = [str(paths)]
             except Exception:
                 paths = [data]
-            window.show()
-            window.raise_()
-            window.activateWindow()
+            if window.playlist_widget.count() == 0:
+                window.show()
+                window.raise_()
+                window.activateWindow()
             window._open_paths(paths)
         socket.disconnectFromServer()
 

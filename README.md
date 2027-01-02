@@ -56,7 +56,7 @@ Dogalire needs PySide6, libmpv2 and python-mpv.
 
 On Ubuntu 26.04, the necessary packages are:
 ```
-make python3-pyside6.qtwidgets python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtnetwork python3-pyside6.qtdbus python3-pyside6.qtopenglwidgets libmpv2 python3-mpv
+make python3-pyside6.qtwidgets python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtnetwork python3-pyside6.qtdbus python3-pyside6.qtopengl libmpv2 python3-mpv
 ```
 
 The default `PREFIX=` is `$HOME/.local`

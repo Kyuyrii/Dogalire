@@ -32,6 +32,18 @@
     </p>
   </description>
   <releases>
+    <release version="3.0" date="2027-01-02">
+      <description>
+        <ul>
+          <li>QOpenGLWidget replaced with QOpenGLWindow to avoid artifacts.</li>
+          <li>Folders and playlist files will be expanded in the Dogalire playlist.</li>
+          <li>Shortcuts changed.</li>
+          <li>Added a window to choose a name before creating a relative playlist.</li>
+          <li>Added button to take a screenshot.</li>
+          <li>Added option in settings to show playback information.</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.4" date="2026-12-31">
       <description>
         <ul>
